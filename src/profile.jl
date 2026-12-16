@@ -158,6 +158,50 @@ function get_footprint(
     return img
 end
 
+"""
+    scaled_profile_loss(x, nfwhm, value, precision, bbox, ycenter)
+
+Negative log-likelihood of the symmetric (`N = 1`) profile with parameters
+`x = [cfwhm; cx]` (`nfwhm` FWHM coefficients first), each detector row being scaled
+by its best non-negative amplitude. Equal to
+
+    loglikelihood(ScaledL2Loss(dims = 1, nonnegative = true), data,
+                  get_footprint(Float64, bbox, ycenter, x[1:nfwhm], x[nfwhm+1:end]))
+
+where `value` and `precision` are the data inside `bbox` (indexed from 1), but computed
+in a single pass without allocating: it is the loss minimized by `fit_profile`.
+"""
+function scaled_profile_loss(x::AbstractVector, nfwhm::Int, value::AbstractMatrix, precision::AbstractMatrix, bbox::ProfileBBox, ycenter::Real)
+    xs, ys = bbox_ranges(bbox)
+    size(value) == size(precision) == (length(xs), length(ys)) || throw(DimensionMismatch("data and bbox sizes differ"))
+    x0 = first(xs) - 0.5
+    k0 = 2 * sqrt(log(2))
+    total = 0.0
+    @inbounds for (j, y) in enumerate(ys)
+        dy = y - ycenter
+        xcenter = evalpoly(dy, view(x, (nfwhm + 1):length(x)))
+        k = k0 / evalpoly(dy, view(x, 1:nfwhm))
+        previous = erf((x0 - xcenter) * k) / 2
+        smd = 0.0 # Σ model·w·data
+        smm = 0.0 # Σ model·w·model
+        sdd = 0.0 # Σ data·w·data
+        for i in eachindex(xs)
+            current = erf((x0 + i - xcenter) * k) / 2
+            m = current - previous
+            previous = current
+            w = precision[i, j]
+            d = value[i, j]
+            smd += m * w * d
+            smm += m * w * m
+            sdd += d * w * d
+        end
+        α = smd / smm
+        (α < 0 || !isfinite(α)) && (α = 0.0)
+        total += α * α * smm - 2 * α * smd + sdd
+    end
+    return total / 2
+end
+
 get_footprint((; type, bbox, ycenter, cfwhm, cx)::Profile) =
     get_footprint(type, bbox, ycenter, cfwhm, cx)
 

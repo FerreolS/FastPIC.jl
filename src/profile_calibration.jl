@@ -108,7 +108,14 @@ function fit_profile(
     vec, re = Optimisers.destructure(profile)
 
     d = relative ? data : view(data, profile.bbox)
-    f(x) = loglikelihood(ScaledL2Loss(dims = 1, nonnegative = true), d, re(x)())
+    if M == 1
+        # fused footprint + scaled L2 loss: no allocation per evaluation
+        value = Matrix{Float64}(get_value(d))
+        precision = Matrix{Float64}(d.precision)
+        f = x -> scaled_profile_loss(x, fwhmorder, value, precision, profile.bbox, profile.ycenter)
+    else
+        f = x -> loglikelihood(ScaledL2Loss(dims = 1, nonnegative = true), d, re(x)())
+    end
     Newuoa.optimize!(f, vec, 1.0e-2, 1.0e-9; scale = scale, check = false, maxeval = maxeval, verbose = verbose)
 
     any(isnan.(vec)) &&  throw("NaN found in profile for lenslet $i")
