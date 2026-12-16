@@ -97,6 +97,8 @@ and include sensible defaults for typical SPHERE/IFS data.
 - `wavelength_lamp_chi2_threshold::Float64 = 15`: Maximum reduced χ² of the lamp fit after wavelength refinement, in units of its median over the lenslets; worse lenslets are rejected (`lenslet_lamp_fit_outlier`)
 - `template_regul::Float64 = 0.1`: Tikhonov regularization parameter
 - `template_zero_boundary_regul::Float64 = 10.0`: Tikhonov regularization parameter for the zero boundary condition
+- `template_warp_order::Int = 5`: Polynomial order, in the lenslet position, of the shift and stretch between the template wavelengths and those of each lenslet (see [`TemplateWarp`](@ref)); 0 disables the warp
+- `template_warp_loop::Int = 2`: Number of alternate estimations of the template warp and of the template
 
 ## Performance
 - `ntasks::Int`: Number of parallel tasks (default: 4 × number of threads)
@@ -160,6 +162,9 @@ Assertion checks validate parameter consistency and ranges.
     wavelength_lamp_chi2_threshold::Float64 = 15.0 # reject a lenslet whose lamp fit χ² exceeds this many times the median over the lenslets; Inf disables
     template_regul::Float64 = 0.1 # Tikhonov regularization parameter for spectral recalibration
     template_zero_boundary_regul::Float64 = 10.0 # Tikhonov regularization parameter for the zero boundary condition in spectral recalibration
+    template_warp_order::Int = 5 # polynomial order (in the lenslet position) of the shift and stretch of the template wavelengths; 0 disables
+    @assert template_warp_order ≥ 0
+    template_warp_loop::Int = 2 # number of alternate estimations of the template warp and of the template
 
     bad_pixel_radius::Int = 2 # radius (in lenslets) around a  pixe to estimate the statistics for bad pixel detection
     bad_pixel_threshold::Float64 = 5.0 # threshold (in sigma) to consider a pixel as a bad pixel
@@ -269,11 +274,24 @@ function calibrate(lamp, lasers; calib_params::FastPICParams = FastPICParams(), 
         t = @elapsed template, transmission = estimate_template(profiles, lλ, lamp_spectra; regul = calib_params.template_regul, zero_boundary_regul = calib_params.template_zero_boundary_regul)
         verbose && println("  done in $t s")
 
+        # the wavelength solutions are still those of the lasers alone: the warp between the
+        # template and the lenslets is measured now, and kept for the rest of the calibration
+        verbose && print("estimating template warp... ")
+        t = @elapsed begin
+            warp = nothing
+            for _ in 1:calib_params.template_warp_loop
+                warp = estimate_template_warp(profiles, lamp_spectra, template, lλ; order = calib_params.template_warp_order, ntasks = calib_params.ntasks)
+                isnothing(warp) && break
+                template, transmission = estimate_template(profiles, lλ, lamp_spectra; regul = calib_params.template_regul, zero_boundary_regul = calib_params.template_zero_boundary_regul, warp = warp)
+            end
+        end
+        verbose && println("  done in $t s")
+
         for loop_idx in 1:calib_params.profile_loop
             verbose && println("loop $loop_idx of $(calib_params.profile_loop) ")
 
             verbose && print("build_crosstalk_model... ")
-            t = @elapsed Xtalk_model = build_crosstalk_model(profiles, template, lλ, transmission; crosstalk_width = calib_params.extra_width, ntasks = calib_params.ntasks)
+            t = @elapsed Xtalk_model = build_crosstalk_model(profiles, template, lλ, transmission; crosstalk_width = calib_params.extra_width, ntasks = calib_params.ntasks, warp = warp)
             verbose && println("  done in $t s")
 
             corrected_lamp = lamp .- Xtalk_model
@@ -284,29 +302,29 @@ function calibrate(lamp, lasers; calib_params::FastPICParams = FastPICParams(), 
             t = @elapsed lamp_spectra = extract_spectra(corrected_lamp, profiles; restrict = calib_params.lamp_extract_restrict, ntasks = calib_params.ntasks)
             verbose && println("  done in $t s")
 
-            spectral_calibration!(profiles, lasers_models, lamp_spectra, laser_spectra, template, lλ; calib_params = calib_params)
+            spectral_calibration!(profiles, lasers_models, lamp_spectra, laser_spectra, template, lλ; calib_params = calib_params, warp = warp)
 
             verbose && print("re-estimating template and transmission... ")
-            t = @elapsed template, transmission = estimate_template(profiles, lλ, lamp_spectra; regul = calib_params.template_regul, zero_boundary_regul = calib_params.template_zero_boundary_regul)
+            t = @elapsed template, transmission = estimate_template(profiles, lλ, lamp_spectra; regul = calib_params.template_regul, zero_boundary_regul = calib_params.template_zero_boundary_regul, warp = warp)
             verbose && println("  done in $t s")
         end
 
         _, profiles = filter_profiles(profiles)
         verbose && println("finalizing... ")
         verbose && print("build_crosstalk_model... ")
-        t = @elapsed Xtalk_model = build_crosstalk_model(profiles, template, lλ, transmission; crosstalk_width = calib_params.extra_width, ntasks = calib_params.ntasks)
+        t = @elapsed Xtalk_model = build_crosstalk_model(profiles, template, lλ, transmission; crosstalk_width = calib_params.extra_width, ntasks = calib_params.ntasks, warp = warp)
         verbose && println("  done in $t s")
         corrected_lamp = lamp .- Xtalk_model
         verbose && print("re-extracting lamp spectra... ")
         t = @elapsed           lamp_spectra = extract_spectra(corrected_lamp, profiles; restrict = calib_params.lamp_extract_restrict, ntasks = calib_params.ntasks)
         verbose && println("  done in $t s")
         verbose && print("re-estimating template and transmission... ")
-        t = @elapsed template, transmission = estimate_template(profiles, lλ, lamp_spectra; regul = calib_params.template_regul, zero_boundary_regul = calib_params.template_zero_boundary_regul)
+        t = @elapsed template, transmission = estimate_template(profiles, lλ, lamp_spectra; regul = calib_params.template_regul, zero_boundary_regul = calib_params.template_zero_boundary_regul, warp = warp)
         verbose && println("  done in $t s")
 
         if calib_params.pixelwise_transmission
             verbose && print("estimating pixelwise transmission... ")
-            t = @elapsed             transmission = estimate_transmission(profiles, lamp_spectra, template, lλ; ntasks = calib_params.ntasks, threshold = calib_params.transmission_threshold)
+            t = @elapsed             transmission = estimate_transmission(profiles, lamp_spectra, template, lλ; ntasks = calib_params.ntasks, threshold = calib_params.transmission_threshold, warp = warp)
             verbose && println("  done in $t s")
         end
     end

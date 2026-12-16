@@ -60,14 +60,15 @@ function build_crosstalk_model(
         λ,
         transmission = nothing;
         crosstalk_width = 6,
-        ntasks = 4 * Threads.nthreads()
+        ntasks = 4 * Threads.nthreads(),
+        warp = nothing
     )
     T = eltype(Base.typesplit(eltype(profiles), LensletError))
 
     T == Union{} && throw(ArgumentError("Profiles contains only LensletError"))
     detector = CartesianIndices((1:2048, 1:2048))
 
-    models = build_spectra_models(profiles, template, λ, transmission; ntasks = ntasks)
+    models = build_spectra_models(profiles, template, λ, transmission; ntasks = ntasks, warp = warp)
 
     # The contribution of each lenslet (its model around, but not in, its bbox) is computed in
     # parallel, then added to the detector in lenslet order: the sum at each pixel, hence the
@@ -109,19 +110,15 @@ function build_spectra_models(
         template,
         λ,
         transmission = nothing;
-        ntasks = 4 * Threads.nthreads()
+        ntasks = 4 * Threads.nthreads(),
+        warp = nothing
     )
 
     models = Vector{Union{Nothing, Vector{Float64}}}(undef, length(profiles))
     fill!(models, nothing)
-    if transmission === nothing
-        tforeach(findall(is_profile, profiles); ntasks = ntasks) do i
-            models[i] = lamp_model(get_wavelength(profiles[i]), template, λ)
-        end
-    else
-        tforeach(findall(is_profile, profiles); ntasks = ntasks) do i
-            models[i] = lamp_model(get_wavelength(profiles[i]), template, λ) .* transmission[i]
-        end
+    tforeach(findall(is_profile, profiles); ntasks = ntasks) do i
+        model = lamp_model(lenslet_warp(warp, profiles[i])(get_wavelength(profiles[i])), template, λ)
+        models[i] = transmission === nothing ? model : model .* transmission[i]
     end
 
     return models
@@ -134,9 +131,10 @@ function estimate_transmission(
         lamp_template,
         templateλ;
         threshold = 0.02,
-        ntasks = 4 * Threads.nthreads()
+        ntasks = 4 * Threads.nthreads(),
+        warp = nothing
     ) where {T}
-    modeled_spectra = build_spectra_models(profiles, lamp_template, templateλ)
+    modeled_spectra = build_spectra_models(profiles, lamp_template, templateλ; warp = warp)
     transmission = tmap(WeightedVector{T}, lamp_spectra, modeled_spectra; ntasks = ntasks) do lamp_spec, model_spec
         t = lamp_spec ./ model_spec
         med = median(model_spec)

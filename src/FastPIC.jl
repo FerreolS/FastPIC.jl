@@ -18,7 +18,7 @@ It is a variant of the original PIC (Projection, Integration Convolution) from A
 
 ## Spectral Calibration  
 - Laser line fitting for initial wavelength solutions
-- Template-based lamp spectrum modeling
+- Template-based lamp spectrum modeling, with a smooth field-dependent shift and stretch of the template wavelengths
 - Iterative wavelength solution refinement
 - Polynomial wavelength calibration with configurable order
 
@@ -151,6 +151,7 @@ include("calibration.jl")
 include("profile.jl")
 include("profile_calibration.jl")
 include("interpolations.jl")
+include("template_warp.jl")
 include("spectral_calibration.jl")
 include("spectra_extraction.jl")
 include("lenslet_position.jl")

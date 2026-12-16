@@ -10,5 +10,6 @@ using LazyArtifacts
     include("laser_unit_test.jl")
     include("lenslet_grid_unit_test.jl")
     include("wavelength_rejection_unit_test.jl")
+    include("template_warp_unit_test.jl")
     include("integration_calibration_test.jl")
 end

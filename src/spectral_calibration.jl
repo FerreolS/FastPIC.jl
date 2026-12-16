@@ -280,7 +280,7 @@ end
 
 
 """
-    estimate_template(profiles,λ, spectra; regul=1)
+    estimate_template(profiles,λ, spectra; regul=1, warp=nothing)
 
 Estimate a common spectral template from multiple observed spectra.
 
@@ -292,6 +292,7 @@ It estimates also the mean transmission factor for each lenslet.
 - `λ::AbstractVector`: Common wavelength grid
 - `spectra::Vector`: Observed spectra with uncertainties
 - `regul::Real=1`: Tikhonov regularization parameter
+- `warp`: [`TemplateWarp`](@ref) between the template and the lenslets, or `nothing`
 
 # Returns
 - `Tuple{Vector{Float64}, Vector{Float64}}`: Template spectrum and transmission factors
@@ -301,7 +302,8 @@ function estimate_template(
         λ,
         spectra;
         regul = 0.1,
-        zero_boundary_regul = 10
+        zero_boundary_regul = 10,
+        warp = nothing
     )
     nλ = length(λ)
     valid_lenslets = map(is_profile, profiles)
@@ -319,7 +321,7 @@ function estimate_template(
     b = zeros(Float64, nλ)
     for idx in findall(valid_lenslets)
         (; value, precision) = spectra[idx]
-        accumulate_normal_equations!(A, b, λ, get_wavelength(profiles[idx]), value, precision)
+        accumulate_normal_equations!(A, b, λ, lenslet_warp(warp, profiles[idx])(get_wavelength(profiles[idx])), value, precision)
     end
 
 
@@ -327,7 +329,7 @@ function estimate_template(
 
     OhMyThreads.tforeach(findall(valid_lenslets)) do idx
         (; value, precision) = spectra[idx]
-        m = lamp_model(get_wavelength(profiles[idx]), template, λ)
+        m = lamp_model(lenslet_warp(warp, profiles[idx])(get_wavelength(profiles[idx])), template, λ)
         mp = m .* precision
         denom = m'mp
         transmission[idx] = denom == 0 ? 1.0 : (mp'value) / denom
@@ -422,7 +424,7 @@ function laser_lines(::Val{N}, λ, fwhm_pixels, lasers_λs) where {N}
 end
 
 """
-    spectral_refinement(coefs, lamp, lamp_template, wavelength, reference_pixel, lasers_λs, fwhm_pixels, laser; rhoend = 1e-6)
+    spectral_refinement(coefs, lamp, lamp_template, wavelength, reference_pixel, lasers_λs, fwhm_pixels, laser; rhoend = 1e-6, warp = LensletWarp(0, 0, 0))
 
 Refine wavelength calibration coefficients using both lamp and laser data.
 
@@ -439,15 +441,16 @@ and laser line fits.
 - `fwhm_pixels::Vector{Float64}`: Laser line widths in pixels
 - `laser::WeightedArray`: Observed laser spectrum
 - `rhoend::Real = 1e-6`: Final trust-region radius of NEWUOA (stopping tolerance, units of 1e-8 m)
+- `warp::LensletWarp`: Template wavelengths seen by the lenslet (see [`lenslet_warp`](@ref))
 
 # Returns
 - `Vector{Float64}`: Refined wavelength calibration coefficients
 """
-function spectral_refinement(coefs, lamp, lamp_template, wavelength, reference_pixel, lasers_λs, fwhm_pixels, laser; rhoend = 1.0e-6)
+function spectral_refinement(coefs, lamp, lamp_template, wavelength, reference_pixel, lasers_λs, fwhm_pixels, laser; rhoend = 1.0e-6, warp = LensletWarp(0, 0, 0))
     nlines = Val(length(lasers_λs))
     function loss(x)
         wvlngth = get_wavelength(x, reference_pixel, axes(lamp, 1))
-        lamp_spectrum = lamp_model(wvlngth, lamp_template, wavelength)
+        lamp_spectrum = lamp_model(warp(wvlngth), lamp_template, wavelength)
         return loglikelihood(ScaledL2Loss(), lamp, lamp_spectrum) + laser_loss(nlines, wvlngth, fwhm_pixels, lasers_λs, laser)
     end
     #scale = 1e-7 .* vcat(10. .^ (-(1:length(coefs))))
@@ -480,6 +483,7 @@ Performs iterative refinement where each iteration:
 - `ntasks::Int=4*Threads.nthreads()`: Number of parallel tasks
 - `regul::Real=1`: Tikhonov regularization parameter
 - `loop::Int=2`: Number of refinement iterations
+- `warp`: [`TemplateWarp`](@ref) between the template and the lenslets, or `nothing`
 
 # Returns
 - `Tuple{Vector, Vector{Float64}, Vector{Float64}}`: Refined coefficients, template, transmission
@@ -496,11 +500,12 @@ function recalibrate_wavelengths(
         ntasks = Threads.nthreads() * 4,
         template_regul = 0.1,
         template_zero_boundary_regul = 10,
-        loop = 2 # TODO put in calib_params
+        loop = 2, # TODO put in calib_params
+        warp = nothing
     )
     valid_lenslets = map(is_profile, profiles)
 
-    template, transmission = estimate_template(profiles, lλ, lamp_spectra; regul = template_regul, zero_boundary_regul = template_zero_boundary_regul)
+    template, transmission = estimate_template(profiles, lλ, lamp_spectra; regul = template_regul, zero_boundary_regul = template_zero_boundary_regul, warp = warp)
 
 
     progressbar = verbose ? Progress(sum(valid_lenslets) * loop; showspeed = true, desc = "Spectral recalibration $loop loops") : nothing
@@ -513,7 +518,7 @@ function recalibrate_wavelengths(
             keep = usable_lines(lasers_model[i])
             coef = pad_coefs(profile.spectral_coefs, min(order, length(keep)))
             try
-                coef = spectral_refinement(coef, lamp_spectra[i], template, lλ, profile.ycenter - first(profile.bbox)[2], lasers_λs[keep], lasers_model[i].fwhm[keep], laser_spectra[i])
+                coef = spectral_refinement(coef, lamp_spectra[i], template, lλ, profile.ycenter - first(profile.bbox)[2], lasers_λs[keep], lasers_model[i].fwhm[keep], laser_spectra[i]; warp = lenslet_warp(warp, profile))
                 @reset profile.spectral_coefs = coef
             catch e
                 @debug "Spectral refinement failed for lenslet $i: $e"
@@ -524,13 +529,13 @@ function recalibrate_wavelengths(
             return profile
         end
         profiles = output_profiles
-        template, transmission = estimate_template(profiles, lλ, lamp_spectra; regul = template_regul, zero_boundary_regul = template_zero_boundary_regul)
+        template, transmission = estimate_template(profiles, lλ, lamp_spectra; regul = template_regul, zero_boundary_regul = template_zero_boundary_regul, warp = warp)
     end
     isnothing(progressbar) || finish!(progressbar)
     return profiles, template, transmission
 end
 """
-    spectral_calibration!(::Type{L}, lasers, profiles; calib_params::FastPICParams=FastPICParams()) where {L}
+    spectral_calibration!(profiles, lasers_models, lamp_spectra, laser_spectra, template, lλ; calib_params::FastPICParams=FastPICParams(), warp=nothing)
 
 Perform spectral calibration in-place, updating the profile models.
 
@@ -539,6 +544,7 @@ Perform spectral calibration in-place, updating the profile models.
 - `lasers`: 2D laser calibration data
 - `profiles`: Spatial profile models for spectrum extraction
 - `calib_params::FastPICParams`: Configuration parameters
+- `warp`: [`TemplateWarp`](@ref) between the template and the lenslets, or `nothing`
 
 # Returns
 - `Vector{Union{Profile, LensletError}}`: Updated profile models
@@ -559,7 +565,8 @@ function spectral_calibration!(
         laser_spectra::Vector{<:Union{WeightedVector, LensletError}},
         template::Vector{<:Real},
         lλ::AbstractVector{<:Real}, ;
-        calib_params::FastPICParams = FastPICParams()
+        calib_params::FastPICParams = FastPICParams(),
+        warp = nothing
     )
     @unpack_FastPICParams calib_params
     progressbar = calibration_verbose ? Progress(length(profiles); showspeed = true, desc = "Spectral calibration") : nothing
@@ -581,12 +588,13 @@ function spectral_calibration!(
         coef = pad_coefs(profile.spectral_coefs, min(spectral_final_order, length(keep)))
         try
             reference_pixel = profile.ycenter - first(profile.bbox)[2]
-            coef = spectral_refinement(coef, lamp_spectrum, template, lλ, reference_pixel, lasers_λs[keep], lasers_model.fwhm[keep], laser_spectrum; rhoend = spectral_refinement_rhoend)
+            lw = lenslet_warp(warp, profile)
+            coef = spectral_refinement(coef, lamp_spectrum, template, lλ, reference_pixel, lasers_λs[keep], lasers_model.fwhm[keep], laser_spectrum; rhoend = spectral_refinement_rhoend, warp = lw)
             if laser_residual(coef, reference_pixel, lasers_model.position[keep], lasers_λs[keep]) > wavelength_laser_threshold
                 profile = lenslet_laser_mismatch
             else
                 @reset profile.spectral_coefs = coef
-                chi2s[i] = lamp_chi2(lamp_spectrum, get_wavelength(profile), template, lλ)
+                chi2s[i] = lamp_chi2(lamp_spectrum, lw(get_wavelength(profile)), template, lλ)
             end
         catch e
             @debug "Spectral refinement failed for lenslet $i: $e"
@@ -632,7 +640,7 @@ end
     lamp_chi2(lamp, wavelength, template, template_wavelength)
 
 Reduced χ² (per pixel of nonzero precision) of the lamp spectrum `lamp` fitted by the
-`template` seen through the wavelength solution `wavelength`: the lamp term of
+`template` seen at the wavelengths `wavelength` (warped, see [`lenslet_warp`](@ref)): the lamp term of
 [`spectral_refinement`](@ref). `Inf` when fewer than half of the pixels of `lamp` are
 valid: the lamp then cannot check the solution.
 """
