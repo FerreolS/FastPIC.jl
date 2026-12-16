@@ -53,6 +53,19 @@
         @test get_value(spectra[2]) ≈ α2 atol = 1.0e-10
     end
 
+    @testset "extract_spectra falls back when a lenslet fails" begin
+        outside = FastPIC.Profile(Float64, CartesianIndices((10:12, 1:4)), [2.5], [11.0])
+
+        spectra = FastPIC.extract_spectra(data, [p1, outside]; ntasks = 1)
+        @test get_value(spectra[1]) ≈ α1 atol = 1.0e-10
+        @test size(spectra[2]) == (4,)
+        @test all(iszero, get_precision(spectra[2]))
+
+        mixed = Union{FastPIC.Profile, FastPIC.LensletError}[p1, outside]
+        spectra = FastPIC.extract_spectra(data, mixed; ntasks = 1)
+        @test get_value(spectra[1]) ≈ α1 atol = 1.0e-10
+        @test spectra[2] === FastPIC.lenslet_spectrum_extraction_failed
+    end
 
     @testset "flatten_spectra accepts weighted vectors" begin
         spectra = [WeightedArray([1.0, 2.0], [4.0, 9.0])]

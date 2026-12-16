@@ -97,8 +97,15 @@ function extract_spectra(
         if is_profile(profile)
             try
                 output = extract_spectrum(data, profile; restrict = restrict, nonnegative = nonnegative)
-            catch
-                output = zeros(WeightedValue{T}, size(profile.bbox))
+            catch e
+                @debug "Spectrum extraction failed" exception = (e, catch_backtrace())
+                if profiles isa AbstractVector{<:Profile}
+                    # no room for a LensletError: return a spectrum without information
+                    sz = (size(profile.bbox, 2), size(data)[3:N]...)
+                    output = WeightedArray(zeros(T, sz), zeros(T, sz))
+                else
+                    output = lenslet_spectrum_extraction_failed
+                end
             end
         else
             output = profile
