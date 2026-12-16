@@ -7,5 +7,6 @@ using LazyArtifacts
     include("spectra_extraction_unit_test.jl")
     include("crosstalk_unit_test.jl")
     include("interpolation_unit_test.jl")
+    include("laser_unit_test.jl")
     include("integration_calibration_test.jl")
 end

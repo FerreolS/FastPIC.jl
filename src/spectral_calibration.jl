@@ -43,6 +43,43 @@ function compute_laser_images(
     return exp.(-((idx .- reshape(position, 1, :)) ./ reshape(fw, 1, :)) .^ 2)
 end
 
+# width `w` of the line profile `exp(-((x - position) / w)^2)` used for a given FWHM
+const LASER_FWHM_TO_WIDTH = 1 / sqrt(2 * log(2))
+
+@inline _laser_basis(::Val{N}, x, positions, widths) where {N} =
+    SVector{N + 1, Float64}(ntuple(k -> k <= N ? exp(-((x - positions[k]) / widths[k])^2) : 1.0, Val(N + 1)))
+
+"""
+    laser_l2(::Val{N}, positions, widths, xs, value, precision) -> (loss, amplitudes)
+
+Weighted least-squares fit, at coordinates `xs`, of `N` lines
+`exp(-((x - positions[k]) / widths[k])^2)` plus a constant to the data (`value`,
+`precision`). Returns the L2 negative log-likelihood of the fitted model and its
+`N + 1` amplitudes (the constant last). Same model as [`compute_laser_images`](@ref)
+with [`compute_lasers_amplitudes`](@ref), computed without allocating.
+"""
+function laser_l2(::Val{N}, positions, widths, xs, value, precision) where {N}
+    A = zero(SMatrix{N + 1, N + 1, Float64})
+    b = zero(SVector{N + 1, Float64})
+    @inbounds for i in eachindex(xs, value, precision)
+        g = _laser_basis(Val(N), xs[i], positions, widths)
+        w = precision[i]
+        A += w * (g * g')
+        b += (w * value[i]) * g
+    end
+    amplitudes = try
+        A \ b
+    catch
+        pinv(A) * b
+    end
+    loss = 0.0
+    @inbounds for i in eachindex(xs, value, precision)
+        r = value[i] - dot(_laser_basis(Val(N), xs[i], positions, widths), amplitudes)
+        loss += r^2 * precision[i]
+    end
+    return loss / 2, amplitudes
+end
+
 """
     compute_lasers_amplitudes(::Val{N}, model::Array{T,2}, data::WeightedArray) where {T<:Real, N}
 
@@ -103,10 +140,8 @@ function laser_cost(
         data::WeightedArray,
         lasers::LaserModel
     )
-    images = hcat(compute_laser_images(lasers, axes(data, 1)), ones(length(data)))
-    amplitude = compute_lasers_amplitudes(Val(size(images, 2)), images, data)
-    model = images * amplitude
-    return loglikelihood(data, model)
+    widths = LASER_FWHM_TO_WIDTH .* lasers.fwhm
+    return first(laser_l2(Val(length(lasers.position)), lasers.position, widths, axes(data, 1), get_value(data), data.precision))
 end
 
 
@@ -132,11 +167,22 @@ function fit_laser(
         data::WeightedArray,
         laser::LaserModel
     )
-    vec, re = Optimisers.destructure(laser)
-    f(x) = laser_cost(data, re(x))
-    Bobyqa.optimize!(f, vec, 1.0, 40.0, 1.0, 1.0e-15; check = false, maxeval = 10_000, verbose = 0)
-    # Newuoa.optimize!(f, vec, 1.0, 1.0e-15; check = false, maxeval = 10_000, verbose = 0)
+    vec, re = Optimisers.destructure(laser) # vec = [position; fwhm]
+    _fit_laser!(Val(length(laser.position)), vec, data)
     return re(vec)
+end
+
+function _fit_laser!(::Val{N}, x, data) where {N}
+    xs = axes(data, 1)
+    value = get_value(data)
+    precision = data.precision
+    function f(z)
+        positions = SVector{N, Float64}(ntuple(k -> z[k], Val(N)))
+        widths = SVector{N, Float64}(ntuple(k -> LASER_FWHM_TO_WIDTH * z[N + k], Val(N)))
+        return first(laser_l2(Val(N), positions, widths, xs, value, precision))
+    end
+    Bobyqa.optimize!(f, x, 1.0, 40.0, 1.0, 1.0e-15; check = false, maxeval = 10_000, verbose = 0)
+    return x
 end
 
 """
@@ -346,11 +392,35 @@ determined by a linear least-squares fit to the provided `data`.
 - [`compute_lasers_amplitudes`](@ref)
 """
 function laser_model(λ, fwhm_pixels, lasers_λs, data)
-    idx = max.(2, [searchsortedlast(λ, l) for l in lasers_λs])
-    las = LaserModel(lasers_λs, fwhm_pixels .* (λ[idx] .- λ[idx .- 1]))
-    images = hcat(compute_laser_images(las, λ), ones(length(λ)))
-    amplitude = compute_lasers_amplitudes(Val(length(lasers_λs) + 1), images, data)
-    return images * amplitude
+    N = Val(length(lasers_λs))
+    positions, widths = laser_lines(N, λ, fwhm_pixels, lasers_λs)
+    _, amplitudes = laser_l2(N, positions, widths, λ, get_value(data), data.precision)
+    return [dot(_laser_basis(N, x, positions, widths), amplitudes) for x in λ]
+end
+
+"""
+    laser_loss(::Val{N}, λ, fwhm_pixels, lasers_λs, data)
+
+`loglikelihood(data, laser_model(λ, fwhm_pixels, lasers_λs, data))`, without allocating.
+"""
+function laser_loss(::Val{N}, λ, fwhm_pixels, lasers_λs, data) where {N}
+    positions, widths = laser_lines(Val(N), λ, fwhm_pixels, lasers_λs)
+    return first(laser_l2(Val(N), positions, widths, λ, get_value(data), data.precision))
+end
+
+_getindex_or_scalar(x::Number, _) = x
+_getindex_or_scalar(x, k) = x[k]
+
+# line positions and widths (in λ units) of the lasers on the wavelength grid λ
+function laser_lines(::Val{N}, λ, fwhm_pixels, lasers_λs) where {N}
+    positions = SVector{N, Float64}(ntuple(k -> lasers_λs[k], Val(N)))
+    widths = SVector{N, Float64}(
+        ntuple(Val(N)) do k
+            i = max(2, searchsortedlast(λ, lasers_λs[k]))
+            LASER_FWHM_TO_WIDTH * _getindex_or_scalar(fwhm_pixels, k) * (λ[i] - λ[i - 1])
+        end
+    )
+    return positions, widths
 end
 
 """
@@ -375,11 +445,11 @@ and laser line fits.
 - `Vector{Float64}`: Refined wavelength calibration coefficients
 """
 function spectral_refinement(coefs, lamp, lamp_template, wavelength, reference_pixel, lasers_λs, fwhm_pixels, laser)
+    nlines = Val(length(lasers_λs))
     function loss(x)
         wvlngth = get_wavelength(x, reference_pixel, axes(lamp, 1))
         lamp_spectrum = lamp_model(wvlngth, lamp_template, wavelength)
-        laser_spectrum = laser_model(wvlngth, fwhm_pixels, lasers_λs, laser)
-        return loglikelihood(ScaledL2Loss(), lamp, lamp_spectrum) + loglikelihood(laser, laser_spectrum)
+        return loglikelihood(ScaledL2Loss(), lamp, lamp_spectrum) + laser_loss(nlines, wvlngth, fwhm_pixels, lasers_λs, laser)
     end
     #scale = 1e-7 .* vcat(10. .^ (-(1:length(coefs))))
     scale = 1.0e-8 .* ones(length(coefs))
