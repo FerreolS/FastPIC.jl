@@ -40,8 +40,7 @@
     lamp_spectra = extract_spectra(lamp, profiles; transmission = transmission, restrict = 0, nonnegative = true)
 
     data = flatten_spectra(lamp_spectra)
-    goodpix = data.precision .> 0
-    out = PIC' * (data.value .* goodpix)
+    out = PIC' * data.value
 
     @test length(profiles) == length(valid_lenslets)
     @test length(lamp_spectra) == length(profiles)
@@ -51,4 +50,7 @@
     @test !isempty(valid)
     @test all(isfinite, template)
     @test all(i -> all(isfinite, get_value(transmission[i])), valid)
+    @test all(isfinite, data.value)
+    @test all(isfinite, data.precision)
+    @test all(isfinite, out)
 end

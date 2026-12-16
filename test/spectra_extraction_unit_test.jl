@@ -61,4 +61,15 @@
         @test get_value(flattened) == [1.0 2.0]
         @test get_precision(flattened) == [4.0 9.0]
     end
+
+    @testset "correct_spectral_transmission keeps values finite" begin
+        spectra = [WeightedArray([1.0, 2.0, 0.0], [1.0, 1.0, 1.0])]
+        # estimate_transmission flags unusable bins as WeightedValue(0, 0)
+        transmission = [WeightedArray([2.0, 0.0, 0.0], [4.0, 0.0, 0.0])]
+        corrected = only(FastPIC.correct_spectral_transmission(spectra, transmission))
+        @test get_value(corrected)[1] ≈ 0.5
+        @test get_precision(corrected)[1] > 0
+        @test get_value(corrected)[2:3] == [0.0, 0.0]
+        @test get_precision(corrected)[2:3] == [0.0, 0.0]
+    end
 end
