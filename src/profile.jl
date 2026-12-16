@@ -193,12 +193,16 @@ function get_bbox(center_x::Real, center_y::Real; bbox_params::BboxParams = Bbox
     return bbox
 end
 
+# Fixed scale of the wavelength polynomial variable `(pixel - ref) / WAVELENGTH_PIXEL_SCALE`.
+# `laser_calibration` (fit) and `get_wavelength` (evaluation) must use the same basis.
+const WAVELENGTH_PIXEL_SCALE = 19.0
+
 """
     get_wavelength(coefs, ref, pixel)
 
 Convert pixel coordinates to wavelength using polynomial calibration.
 
-Computes: `λ = Σ coefs[i] * ((pixel - ref)/ref)^(i-1)`
+Computes: `λ = Σ coefs[i] * ((pixel - ref)/WAVELENGTH_PIXEL_SCALE)^(i-1)`
 
 # Arguments
 - `coefs`: Polynomial coefficients for wavelength solution
@@ -229,7 +233,7 @@ get_wavelength(coefs, reference_pixel, pixel) =
     get_wavelength(Val(length(coefs) - 1), Val(length(pixel)), coefs, reference_pixel, pixel)
 
 function get_wavelength(::Val{order}, ::Val{len}, coefs, reference_pixel, pixel) where {order, len}
-    fullA = SMatrix{len, order + 1}(((pixel .- reference_pixel) ./ 19) .^ reshape(0:order, 1, :))
+    fullA = SMatrix{len, order + 1}(((pixel .- reference_pixel) ./ WAVELENGTH_PIXEL_SCALE) .^ reshape(0:order, 1, :))
     return fullA * coefs
 end
 

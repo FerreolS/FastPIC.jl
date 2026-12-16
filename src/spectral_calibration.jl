@@ -177,7 +177,8 @@ end
 
 Compute polynomial wavelength calibration coefficients from laser line data.
 
-Fits a polynomial of the form: `λ = Σ coefs[i] * ((pixel - ref)/ref)^(i-1)`
+Fits a polynomial of the form: `λ = Σ coefs[i] * ((pixel - ref)/WAVELENGTH_PIXEL_SCALE)^(i-1)`,
+the basis evaluated by [`get_wavelength`](@ref).
 
 # Arguments
 - `order::Int`: Polynomial order for wavelength solution
@@ -192,7 +193,7 @@ Fits a polynomial of the form: `λ = Σ coefs[i] * ((pixel - ref)/ref)^(i-1)`
 laser_calibration(order, ref, lasers_λs, laser_positions, Wpos) = laser_calibration(Val(order), Val(length(laser_positions)), ref, lasers_λs, laser_positions, Wpos)
 
 function laser_calibration(::Val{order}, ::Val{lines}, ref, lasers_λs, laser_positions, Wpos) where {order, lines}
-    A = MMatrix{lines, order + 1}(((laser_positions .- ref) ./ ref) .^ reshape(0:order, 1, :))
+    A = MMatrix{lines, order + 1}(((laser_positions .- ref) ./ WAVELENGTH_PIXEL_SCALE) .^ reshape(0:order, 1, :))
     lhs = A' * Wpos * A
     rhs = A' * Wpos * lasers_λs
     coefs = lhs \ rhs

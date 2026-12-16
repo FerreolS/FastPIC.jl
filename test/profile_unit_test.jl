@@ -67,4 +67,13 @@
         @test shorthand.cx == explicit.cx
         @test shorthand.position == explicit.position
     end
+
+    @testset "laser_calibration and get_wavelength use the same basis" begin
+        ref = 20.0
+        positions = [8.1, 21.2, 36.3]
+        λs = [987.72e-9, 1123.71e-9, 1309.37e-9]
+        W = [1.0 0 0; 0 1.0 0; 0 0 1.0]
+        coefs = FastPIC.laser_calibration(2, ref, λs, positions, W)
+        @test FastPIC.get_wavelength(coefs, ref, positions) ≈ λs rtol = 1.0e-12
+    end
 end
