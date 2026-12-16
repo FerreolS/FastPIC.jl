@@ -35,9 +35,10 @@ function build_crosstalk_matrix(profiles::AbstractVector{<:Profile{T}}) where {T
         ymin = first(_bbox_ranges[2])
         neighbors = get_neighbor_lenslets(lmap, bbox)
         for neighbor in neighbors
-            (neighbor == 0 || neighbor == idx) && continue
+            # 0: no lenslet; > nprofiles: overlap sentinel from get_lensletmap
+            (neighbor == 0 || neighbor == idx || neighbor > nprofiles) && continue
             neighbor_profile = profiles[neighbor]
-            neighbor_ranges = _bbox_ranges(neighbor_profile.bbox)
+            neighbor_ranges = bbox_ranges(neighbor_profile.bbox)
             sharedy = _bbox_ranges[2] ∩ neighbor_ranges[2]
             nrange = (first(sharedy) - ymin + 1):(last(sharedy) - ymin + 1)
             sharedbbx = CartesianIndices((_bbox_ranges[1], sharedy))
