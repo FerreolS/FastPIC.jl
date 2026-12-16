@@ -72,8 +72,6 @@ function build_crosstalk_model(
     Xtalk_model = zeros(T, size(detector))
     Xtalk_model_indices = LinearIndices(Xtalk_model)
 
-    Xtalk_model_view = unsafe_wrap(AtomicMemory{T}, pointer(Xtalk_model), length(Xtalk_model); own = false)
-
     tforeach(profiles, models; ntasks = ntasks) do profile, model
 
         if is_profile(profile)
@@ -84,7 +82,7 @@ function build_crosstalk_model(
             OffsetArrays.no_offset_view(view(A, bboxL)) .= profile(bboxL) .* reshape(model, 1, :)
             view(A, bbox) .= zero(T)
             @inbounds for (k, idx) in enumerate(view(Xtalk_model_indices, bboxL))
-                Atomix.@atomic   Xtalk_model_view[idx] += A[k]
+                Atomix.@atomic Xtalk_model[idx] += A[k]
             end
         end
     end
@@ -153,7 +151,6 @@ function build_detector_model(profiles, modeled_spectra; extra_width = 2, T = Fl
     detectorbbox = CartesianIndices((1:2048, 1:2048))
     model = zeros(T, 2048, 2048)
     model_indices = LinearIndices(model)
-    model_view = unsafe_wrap(AtomicMemory{T}, pointer(model), length(model); own = false)
     for (i, profile) in enumerate(profiles)
         if !is_profile(profile)
             continue
@@ -166,7 +163,7 @@ function build_detector_model(profiles, modeled_spectra; extra_width = 2, T = Fl
         end
         bbox_indices = view(model_indices, lbox)
         @inbounds for (k, idx) in enumerate(bbox_indices)
-            Atomix.@atomic model_view[idx] += prfl[k]
+            Atomix.@atomic model[idx] += prfl[k]
         end
     end
 

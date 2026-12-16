@@ -21,4 +21,15 @@
         @test size(M) == (3 * 41, 3 * 41)
         @test all(isfinite, M)
     end
+
+    @testset "detector model accumulates overlapping lenslets" begin
+        spectra = [fill(1.0, 41), fill(2.0, 41)]
+        model = FastPIC.build_detector_model([A, B], spectra; extra_width = 2)
+        expected = zeros(2048, 2048)
+        for (p, s) in zip((A, B), spectra)
+            lbox = FastPIC.grow_bbox(p.bbox, 2, 0, CartesianIndices((1:2048, 1:2048)))
+            view(expected, lbox) .+= p(lbox) .* reshape(s, 1, :)
+        end
+        @test model ≈ expected
+    end
 end
