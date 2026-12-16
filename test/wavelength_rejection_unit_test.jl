@@ -63,6 +63,6 @@
     end
 
     params = FastPICParams()
-    @test params.wavelength_laser_threshold == 0.3
-    @test params.wavelength_lamp_chi2_threshold == 10.0
+    @test params.wavelength_laser_threshold == 0.5
+    @test params.wavelength_lamp_chi2_threshold == 15.0
 end
