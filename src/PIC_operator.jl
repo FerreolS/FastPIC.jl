@@ -4,7 +4,7 @@
 Build the PIC forward operator from calibrated profiles. `Npix`, `λ`, and
 `lenslet_width` are reconstruction configuration and are therefore keywords.
 """
-function build_PIC_operators(profiles::AbstractVector{<:Profile}; Npix, λ, lenslet_width, T = Float64, pad::Int = 0)
+function build_PIC_operators(profiles::AbstractVector{<:Profile}; Npix, λ, lenslet_width, T=Float64, pad::Int=0)
     all(is_calibrated, profiles) || throw(ArgumentError("all profiles must be wavelength-calibrated to build a PIC operator"))
 
     paddedinpix = 2 * pad * 2048 / Npix + 2048
@@ -13,8 +13,8 @@ function build_PIC_operators(profiles::AbstractVector{<:Profile}; Npix, λ, lens
     # cx = [ p.position[1] for p in profiles] ./ paddedinpix .* 2π
     # cy = [ p.position[2] for p in profiles] ./ paddedinpix .* 2π
 
-    cx = T.(([ p.position[1] for p in profiles] .+ (pad * 2048 / Npix)) ./ paddedinpix .* 2π)
-    cy = T.(([ p.position[2] for p in profiles] .+ (pad * 2048 / Npix)) ./ paddedinpix .* 2π)
+    cx = T.(([p.position[1] for p in profiles] .+ (pad * 2048 / Npix)) ./ paddedinpix .* 2π)
+    cy = T.(([p.position[2] for p in profiles] .+ (pad * 2048 / Npix)) ./ paddedinpix .* 2π)
     points = (cx, cy)
     lenslet_radius = lenslet_width / 2048 * Npix / 2
 
@@ -24,16 +24,16 @@ function build_PIC_operators(profiles::AbstractVector{<:Profile}; Npix, λ, lens
         r2c = true
     end
 
-    mtf = T.(compute_lenslet_mtf(Npix + 2 * pad, lenslet_radius; normalize = true, r2c = r2c))
+    mtf = T.(compute_lenslet_mtf(Npix + 2 * pad, lenslet_radius; normalize=true, r2c=r2c))
     D = LinOpDiag(mtf)
     sz2 = r2c ? (sz[1] ÷ 2 + 1, sz[2:end]...) : sz
-    C = LinOpMapslice(sz2, D; dims = [1, 2]) * LinOpDFT(T, sz, dims = [1, 2])
-    II = LinOpNFFT(T, sz, points; dims = [1, 2])'
+    C = LinOpMapslice(sz2, D; dims=[1, 2]) * LinOpDFT(T, sz, dims=[1, 2])
+    II = LinOpNFFT(T, sz, points; dims=[1, 2])'
 
     # MI = [ FastPIC.build_sparse_interpolation_integration_matrix(get_precision(T), λ, profile) for profile in profiles]
 
     #  P = LinOpMapslice(outputsize(II), MI, 2)
-    P = build_LinOpIntegration_operators(profiles, λ; T = T)
+    P = build_LinOpIntegration_operators(profiles, λ; T=T)
 
     Xtlk = build_crosstalk_operator(profiles)
     XPIC = Xtlk * P * II * C * UniformScaling(get_precision(T)(1 / ((Npix + 2 * pad)^2)))
@@ -43,7 +43,7 @@ function build_PIC_operators(profiles::AbstractVector{<:Profile}; Npix, λ, lens
 end
 
 
-function compute_lenslet_mtf(len, radius; normalize = true, r2c = false, T = Float64)
+function compute_lenslet_mtf(len, radius; normalize=true, r2c=false, T=Float64)
     if r2c
         x = rfftfreq(len)
     else
@@ -59,7 +59,7 @@ function compute_lenslet_mtf(len, radius; normalize = true, r2c = false, T = Flo
     return T.(mtf)
 end
 
-function build_LinOpIntegration_operators(profiles, λ; T = Float64)
+function build_LinOpIntegration_operators(profiles, λ; T=Float64)
 
     Np = length(profiles)
     Np == 0 && throw(ArgumentError("No profiles provided"))
@@ -93,7 +93,7 @@ function build_LinOpIntegration_operators(profiles, λ; T = Float64)
     return LinOpIntegration(inputspace, outputspace, L, C, V)
 end
 
-struct LinOpIntegration{I, O, T, R <: AbstractMatrix{Int32}, C <: AbstractMatrix{Int32}, V <: AbstractMatrix{T}} <: LinOp{I, O}
+struct LinOpIntegration{I,O,T,R<:AbstractMatrix{Int32},C<:AbstractMatrix{Int32},V<:AbstractMatrix{T}} <: LinOp{I,O}
     inputspace::I
     outputspace::O
     rows::R
@@ -109,7 +109,7 @@ end
 
 function LinOps.apply_!(y, A::LinOpIntegration, x)
     backend = get_backend(x)
-    sparse_kernel!(backend)(y, x, A.rows, A.cols, A.values; ndrange = size(A.values, 2))
+    sparse_kernel!(backend)(y, x, A.rows, A.cols, A.values; ndrange=size(A.values, 2))
     synchronize(backend)
     return y
 end
@@ -117,7 +117,7 @@ end
 
 function LinOps.apply_adjoint_!(y, A::LinOpIntegration, x)
     backend = get_backend(x)
-    sparse_kernel_adjoint!(backend)(y, x, A.rows, A.cols, A.values; ndrange = size(A.values, 2))
+    sparse_kernel_adjoint!(backend)(y, x, A.rows, A.cols, A.values; ndrange=size(A.values, 2))
     synchronize(backend)
     return y
 end
