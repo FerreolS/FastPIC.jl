@@ -118,7 +118,7 @@ end
 
 function estimate_shiftx(
         data::WeightedArray{T, N},
-        profiles::AbstractVector{<:Union{Profile, LensletError}},
+        profiles::AbstractVector{<:Union{Profile, LensletError}};
         ntasks = 4 * Threads.nthreads(),
         restrict = 0,
     ) where {T <: Real, N}
@@ -142,7 +142,7 @@ end
 
 function estimate_shifty(
         data::WeightedArray{T, N},
-        profiles::AbstractVector{<:Union{Profile, LensletError}},
+        profiles::AbstractVector{<:Union{Profile, LensletError}};
         ntasks = 4 * Threads.nthreads(),
         restrict = 0,
     ) where {T <: Real, N}
@@ -164,7 +164,7 @@ end
 
 function estimate_shift(
         data::WeightedArray{T, N},
-        profiles::AbstractVector{<:Union{Profile, LensletError}},
+        profiles::AbstractVector{<:Union{Profile, LensletError}};
         ntasks = 4 * Threads.nthreads(),
         restrict = 0,
         verbose = false

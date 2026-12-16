@@ -76,4 +76,16 @@
         coefs = FastPIC.laser_calibration(2, ref, λs, positions, W)
         @test FastPIC.get_wavelength(coefs, ref, positions) ≈ λs rtol = 1.0e-12
     end
+
+    @testset "estimate_shift* take keyword options" begin
+        profile = FastPIC.Profile(Float64, CartesianIndices((100:104, 2:42)), [2.5], [102.0])
+        truth = FastPIC.Profile(Float64, profile.bbox, [2.5], [102.3])
+        values = zeros(110, 45)
+        values[profile.bbox] .= truth() .* reshape(range(1, 2; length = 41), 1, :)
+        data = WeightedArray(values, ones(110, 45))
+
+        @test FastPIC.estimate_shift(data, [profile]; ntasks = 1, verbose = false)[1] ≈ 0.3 atol = 1.0e-3
+        @test first(FastPIC.estimate_shiftx(data, [profile]; ntasks = 1)) ≈ 0.3 atol = 1.0e-3
+        @test FastPIC.estimate_shifty(data, [profile]; ntasks = 1, restrict = 0) isa Tuple
+    end
 end
