@@ -244,24 +244,21 @@ function cross_correlation(λ, lasers, laser_line_width, lasers_λs)
     F = LinOpDFT(T, (2048, 2048))
     Δλ = (λ[end] - λ[1]) / (length(λ) - 1)
 
-    image_template = zeros(T, 2048, 2048)
-
-    A = zeros(T, 2048, 2048)
-    b = zeros(T, 2048, 2048)
-
-    fvalue = F * (lasers.value .* lasers.precision)
-    fprecision = F * lasers.precision
+    # The correlations are linear in the templates: sum the templates (and their squares)
+    # of all lines first, then correlate once.
+    templates = zeros(T, 2048, 2048)
+    squares = zeros(T, 2048, 2048)
     for laser_λ in lasers_λs
         laser_template = gaussian.(laser_line_width, T.(-2:2)) .* (gaussian.(laser_line_width * Δλ, T.(λ .- laser_λ)))'
         laser_template ./= sum(laser_template)
 
         laser_template ./= sqrt(sum(laser_template .^ 2))
-        fill!(image_template, zero(T))
-        image_template[1023:1027, 1004:1047] .= laser_template[end:-1:1, end:-1:1]
-        image_template = fftshift(image_template)
-        A .+= (inv(F) * ((F * image_template) .* fvalue))
-        b .+= (inv(F) * ((F * (image_template .^ 2)) .* fprecision))
+        flipped = laser_template[end:-1:1, end:-1:1]
+        view(templates, 1023:1027, 1004:1047) .+= flipped
+        view(squares, 1023:1027, 1004:1047) .+= flipped .^ 2
     end
+    A = inv(F) * ((F * fftshift(templates)) .* (F * (lasers.value .* lasers.precision)))
+    b = inv(F) * ((F * fftshift(squares)) .* (F * lasers.precision))
     corr = A ./ b
     map!(x -> ifelse(isfinite(x), x, 0.0), corr)
     return corr
