@@ -53,4 +53,12 @@
     @test all(isfinite, data.value)
     @test all(isfinite, data.precision)
     @test all(isfinite, out)
+
+    @testset "spectral_final_order == spectral_initial_order" begin
+        params = FastPICParams(; nλ = nλ, spectral_initial_order = 2, spectral_final_order = 2)
+        same_order_profiles = first(calibrate(lamp, lasers; calib_params = params, valid_lenslets = valid_lenslets[1:8]))
+        calibrated = filter(is_profile, same_order_profiles)
+        @test !isempty(calibrated)
+        @test all(p -> length(p.spectral_coefs) == 3, calibrated)
+    end
 end

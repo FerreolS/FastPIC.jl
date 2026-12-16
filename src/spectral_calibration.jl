@@ -384,6 +384,7 @@ function spectral_refinement(coefs, lamp, lamp_template, wavelength, reference_p
     end
     #scale = 1e-7 .* vcat(10. .^ (-(1:length(coefs))))
     scale = 1.0e-8 .* ones(length(coefs))
+    coefs = Vector{Float64}(coefs) # Newuoa updates a DenseVector{Float64} in place; laser_calibration returns an SVector
     Newuoa.optimize!(loss, coefs, 1, 1.0e-9; scale = scale, check = false, maxeval = 10_000, verbose = 0)
     return coefs
 end
