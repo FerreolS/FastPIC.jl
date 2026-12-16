@@ -79,6 +79,8 @@
         @test FastPIC.laser_residual(without, ref, lines, lasers_λs) > 0.1
     end
 
+    @test Base.isexported(FastPIC, :lenslet_warp) # to model lamp spectra from the warp returned by calibrate
+
     params = FastPICParams()
     @test params.template_warp_order == 5
     @test params.template_warp_loop == 2

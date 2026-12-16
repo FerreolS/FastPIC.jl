@@ -144,6 +144,7 @@ export FastPICParams,
     extract_spectra,
     flatten_spectra,
     get_wavelength,
+    lenslet_warp,
     refine_bad_pixels!
 
 

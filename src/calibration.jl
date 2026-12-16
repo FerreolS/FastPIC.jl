@@ -196,11 +196,14 @@ This is the main entry point for the FastPIC calibration pipeline, combining:
 # Returns
 - `Tuple` containing:
   - `profiles`: Vector of fitted Profile objects for each lenslet
-  - `lamp_spectra`: Vector of extracted lamp spectra  
-  - `coefs`: Wavelength calibration coefficients for each lenslet
   - `template`: Common lamp template spectrum
   - `transmission`: Transmission factors for each lenslet
   - `lλ`: Common wavelength grid
+  - `lenslet_width`, `lenslet_θ`, `poly_coefs`: Lenslet grid geometry
+  - `warp`: [`TemplateWarp`](@ref) between the template and the lenslets (`nothing` when
+    disabled or too few lenslets): the lamp spectrum of `profile` is modelled by
+    `lamp_model(lenslet_warp(warp, profile)(get_wavelength(profile)), template, lλ)`.
+    The wavelength solutions themselves are not warped.
 
 # Workflow
 1. **Profile Calibration**: Fit spatial profile models to lamp data using iterative refinement
@@ -211,18 +214,18 @@ This is the main entry point for the FastPIC calibration pipeline, combining:
 # Examples
 ```julia
 # Standard calibration
-profiles, spectra, coefs, template, trans, λ, valid = calibrate(lamp_data, laser_data)
+profiles, template, trans, λ, width, θ, poly_coefs, warp = calibrate(lamp_data, laser_data)
 
 # High-precision calibration with custom parameters
 params = FastPICParams(profile_order=4, spectral_final_order=4)
-profiles, spectra, coefs, template, trans, λ, valid = calibrate(
+profiles, template, trans, λ, width, θ, poly_coefs, warp = calibrate(
     lamp_data, laser_data; calib_params=params
 )
 
 # Subset calibration for specific lenslets
 valid_subset = falses(18908)
 valid_subset[1000:2000] .= true
-profiles, spectra, coefs, template, trans, λ, valid = calibrate(
+profiles, template, trans, λ, width, θ, poly_coefs, warp = calibrate(
     lamp_data, laser_data; valid_lenslets=valid_subset
 )
 ```
@@ -330,5 +333,5 @@ function calibrate(lamp, lasers; calib_params::FastPICParams = FastPICParams(), 
     end
     verbose && @info "total calibration time: $total_time s"
 
-    return profiles, template, transmission, lλ, lenslet_width, lenslet_θ, poly_coefs
+    return profiles, template, transmission, lλ, lenslet_width, lenslet_θ, poly_coefs, warp
 end
