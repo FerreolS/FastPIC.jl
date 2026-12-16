@@ -32,4 +32,39 @@
         end
         @test model ≈ expected
     end
+
+    @testset "crosstalk model is summed in lenslet order" begin
+        coefs = [1.12e-6, 2.2e-7, 4.0e-9, -1.0e-9]
+        # a row of lenslets 6 px apart: each pixel receives several neighbours
+        lenslets = [
+            FastPIC.Profile(Float32, CartesianIndices((x:(x + 4), y:(y + 40))), y + 20.3, [2.4], [x + 2.1], coefs)
+                for (x, y) in zip(200:6:290, 300 .+ (0:15) .% 3)
+        ]
+        profiles = Vector{Union{eltype(lenslets), FastPIC.LensletError}}(lenslets)
+        profiles[5] = FastPIC.lenslet_laser_mismatch
+        knots = range(9.0e-7, 1.4e-6; length = 120)
+        template = 1 .+ 0.5 .* sin.(range(0, 12; length = 120))
+        transmission = range(0.8, 1.2; length = length(profiles))
+
+        # reference: the contributions added one lenslet after the other
+        detector = CartesianIndices((1:2048, 1:2048))
+        expected = zeros(Float32, 2048, 2048)
+        for (i, p) in enumerate(profiles)
+            FastPIC.is_profile(p) || continue
+            lbox = FastPIC.grow_bbox(p.bbox, 5, 0, detector)
+            A = Float32.(p(lbox) .* reshape(FastPIC.lamp_model(FastPIC.get_wavelength(p), template, knots) .* transmission[i], 1, :))
+            A[(first(p.bbox)[1] - first(lbox)[1] + 1):(last(p.bbox)[1] - first(lbox)[1] + 1), :] .= 0
+            view(expected, lbox) .+= A
+        end
+        for ntasks in (1, 3, 16)
+            model = FastPIC.build_crosstalk_model(profiles, template, knots, transmission; crosstalk_width = 5, ntasks = ntasks)
+            @test model == expected
+        end
+        @test count(!iszero, expected) > 0
+
+        # a lenslet contributes around its bbox, not inside it
+        alone = FastPIC.build_crosstalk_model(lenslets[1:1], template, knots; crosstalk_width = 5)
+        @test all(iszero, view(alone, lenslets[1].bbox))
+        @test any(!iszero, view(alone, 205, 300:340))
+    end
 end

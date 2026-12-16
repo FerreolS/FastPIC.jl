@@ -69,22 +69,25 @@ function build_crosstalk_model(
 
     models = build_spectra_models(profiles, template, λ, transmission; ntasks = ntasks)
 
+    # The contribution of each lenslet (its model around, but not in, its bbox) is computed in
+    # parallel, then added to the detector in lenslet order: the sum at each pixel, hence the
+    # model, does not depend on the scheduling of the tasks.
+    contributions = Vector{Union{Nothing, Matrix{T}}}(nothing, length(profiles))
+    tforeach(eachindex(profiles, models); ntasks = ntasks) do i
+        profile = profiles[i]
+        is_profile(profile) || return
+        bbox = profile.bbox
+        bboxL = grow_bbox(bbox, crosstalk_width, 0, detector)
+        A = T.(profile(bboxL) .* reshape(models[i], 1, :))
+        own = bbox_ranges(bbox, 1) .- (first(bbox_ranges(bboxL, 1)) - 1)
+        view(A, own, :) .= zero(T)
+        contributions[i] = A
+    end
+
     Xtalk_model = zeros(T, size(detector))
-    Xtalk_model_indices = LinearIndices(Xtalk_model)
-
-    tforeach(profiles, models; ntasks = ntasks) do profile, model
-
-        if is_profile(profile)
-            bbox = profile.bbox
-            bboxL = grow_bbox(bbox, crosstalk_width, 0, detector)
-
-            A = OffsetArray(zeros(T, size(bboxL)), bbox_ranges(bboxL)...)
-            OffsetArrays.no_offset_view(view(A, bboxL)) .= profile(bboxL) .* reshape(model, 1, :)
-            view(A, bbox) .= zero(T)
-            @inbounds for (k, idx) in enumerate(view(Xtalk_model_indices, bboxL))
-                Atomix.@atomic Xtalk_model[idx] += A[k]
-            end
-        end
+    for (profile, A) in zip(profiles, contributions)
+        isnothing(A) && continue
+        view(Xtalk_model, grow_bbox(profile.bbox, crosstalk_width, 0, detector)) .+= A
     end
     return Xtalk_model
 end
