@@ -113,13 +113,11 @@ function build_spectra_models(
     fill!(models, nothing)
     if transmission === nothing
         tforeach(findall(is_profile, profiles); ntasks = ntasks) do i
-            MI = build_sparse_interpolation_integration_matrix(λ, profiles[i])
-            models[i] = (MI * template)
+            models[i] = lamp_model(get_wavelength(profiles[i]), template, λ)
         end
     else
         tforeach(findall(is_profile, profiles); ntasks = ntasks) do i
-            MI = build_sparse_interpolation_integration_matrix(λ, profiles[i])
-            models[i] = (MI * template) .* transmission[i]
+            models[i] = lamp_model(get_wavelength(profiles[i]), template, λ) .* transmission[i]
         end
     end
 

@@ -306,7 +306,6 @@ function estimate_template(
     nλ = length(λ)
     valid_lenslets = map(is_profile, profiles)
     transmission = ones(Float64, length(valid_lenslets))
-    MI = Vector{SparseMatrixCSC{Float64, Int}}(undef, length(valid_lenslets))
     if regul == 0
         A = zeros(Float64, nλ, nλ)
     else
@@ -319,9 +318,7 @@ function estimate_template(
     b = zeros(Float64, nλ)
     for idx in findall(valid_lenslets)
         (; value, precision) = spectra[idx]
-        MI[idx] = build_sparse_interpolation_integration_matrix(λ, profiles[idx])
-        b .+= Array(MI[idx]' * (precision .* value))
-        A .+= Array(MI[idx]' * (precision .* MI[idx]))
+        accumulate_normal_equations!(A, b, λ, get_wavelength(profiles[idx]), value, precision)
     end
 
 
@@ -329,7 +326,7 @@ function estimate_template(
 
     OhMyThreads.tforeach(findall(valid_lenslets)) do idx
         (; value, precision) = spectra[idx]
-        m = (MI[idx] * template)
+        m = lamp_model(get_wavelength(profiles[idx]), template, λ)
         mp = m .* precision
         denom = m'mp
         transmission[idx] = denom == 0 ? 1.0 : (mp'value) / denom
