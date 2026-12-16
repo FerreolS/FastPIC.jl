@@ -197,7 +197,9 @@ This is the main entry point for the FastPIC calibration pipeline, combining:
 - `Tuple` containing:
   - `profiles`: Vector of fitted Profile objects for each lenslet
   - `template`: Common lamp template spectrum
-  - `transmission`: Transmission factors for each lenslet
+  - `transmission`: Transmission factors for each lenslet. With `pixelwise_transmission`, the
+    flat field of each pixel relative to the template at the lenslet wavelengths, not warped:
+    it holds the field-dependent band edges that science spectra share.
   - `lλ`: Common wavelength grid
   - `lenslet_width`, `lenslet_θ`, `poly_coefs`: Lenslet grid geometry
   - `warp`: [`TemplateWarp`](@ref) between the template and the lenslets (`nothing` when
@@ -327,7 +329,9 @@ function calibrate(lamp, lasers; calib_params::FastPICParams = FastPICParams(), 
 
         if calib_params.pixelwise_transmission
             verbose && print("estimating pixelwise transmission... ")
-            t = @elapsed             transmission = estimate_transmission(profiles, lamp_spectra, template, lλ; ntasks = calib_params.ntasks, threshold = calib_params.transmission_threshold, warp = warp)
+            # without the warp: the flat field is relative to the common template at the true
+            # wavelengths, so it keeps the field-dependent band edges, which science spectra share
+            t = @elapsed             transmission = estimate_transmission(profiles, lamp_spectra, template, lλ; ntasks = calib_params.ntasks, threshold = calib_params.transmission_threshold)
             verbose && println("  done in $t s")
         end
     end

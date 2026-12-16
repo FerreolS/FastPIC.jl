@@ -57,6 +57,19 @@
         @test FastPIC.build_spectra_models(profiles, tw, regular) == FastPIC.build_spectra_models(profiles, tw, regular; warp = nothing)
     end
 
+    @testset "the flat field keeps the field-dependent band" begin
+        # relative to the template at the true wavelengths (as in calibrate), the transmission
+        # holds what the warp changes in each lamp spectrum; relative to the warped model, nothing
+        flat = FastPIC.estimate_transmission(profiles, spectra, template, knots)
+        warped = FastPIC.estimate_transmission(profiles, spectra, template, knots; warp = truth)
+        for (p, f, fw) in zip(profiles, flat, warped)
+            expected = 2 .* FastPIC.lamp_model(FastPIC.lenslet_warp(truth, p)(λ), template, knots) ./ FastPIC.lamp_model(λ, template, knots)
+            valid = (f.precision .> 0) .& (fw.precision .> 0)
+            @test f.value[valid] ≈ expected[valid] rtol = 1.0e-10
+            @test all(≈(2; rtol = 1.0e-10), fw.value[valid])
+        end
+    end
+
     @testset "spectral_refinement through the warp" begin
         lasers_λs = [987.72e-9, 1123.71e-9, 1309.37e-9]
         fwhm = [2.0, 2.0, 2.0]
