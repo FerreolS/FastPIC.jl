@@ -123,15 +123,52 @@ function dist_grid(kdtree::KDTree, grid; maxdist = 14.0)
     return mapreduce(x -> ifelse(x[1] < maxdist, abs(x[1]), maxdist), +, dists)
 end
 
+# fixed number of chunks, so that the summation order (hence the result) does not depend on the number of threads
+const GRID_DISTANCE_CHUNKS = 64
+
+"""
+    grid_distance(kdtree, grid0, x; maxdist = 14.0)
+
+Same as `dist_grid(kdtree, filter_grid(transform_grid(grid0, x)); maxdist = maxdist)`:
+the sum over the points of `grid0` transformed by `x` (see [`transform_grid`](@ref)) that
+fall inside the detector of their distance to the nearest point of `kdtree`, clipped at
+`maxdist`. Computed point by point without allocating, in parallel.
+"""
+function grid_distance(kdtree::KDTree, grid0::AbstractMatrix, x; maxdist = 14.0)
+    offset, scale, θ = _grid_parameters(x)
+    sc = sincos(θ)
+    return tmapreduce(+, index_chunks(axes(grid0, 2); n = GRID_DISTANCE_CHUNKS)) do points
+        _grid_distance(kdtree, grid0, points, offset, scale, sc, maxdist)
+    end
+end
+
+# (offset, scale, θ) as used by transform_grid(grid, x)
+function _grid_parameters(x)
+    length(x) == 4 && return (x[1], x[2]), (x[3], x[3]), x[4]
+    length(x) == 5 && return (x[1], x[2]), (x[3], x[4]), x[5]
+    error("x should have length 4 or 5")
+end
+
+function _grid_distance(kdtree, grid0, points, offset, scale, (s, c), maxdist)
+    total = 0.0
+    @inbounds for i in points
+        g1 = grid0[1, i]
+        g2 = grid0[2, i]
+        p1 = scale[1] * (c * g1 - s * g2) + offset[1]
+        p2 = scale[2] * (s * g1 + c * g2) + offset[2]
+        (1 < p1 < 2048 && 1 < p2 < 2048) || continue
+        _, d = nn(kdtree, SVector(p1, p2))
+        total += ifelse(d < maxdist, abs(d), maxdist)
+    end
+    return total
+end
+
 function adjust_grid_param!(
         kdtree::KDTree, grid0, x;
         maxeval = 10_000,
         verbose = false
     )
-    g = Base.Fix1(transform_grid, grid0)
-    h = Base.Fix1(dist_grid, kdtree)
-
-    cost(x) = h(filter_grid(g(x)))
+    cost(x) = grid_distance(kdtree, grid0, x)
     Newuoa.optimize!(cost, x, 1.0, 1.0e-9; check = false, maxeval = maxeval, verbose = verbose)
     return x
 end

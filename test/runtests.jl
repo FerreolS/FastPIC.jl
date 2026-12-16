@@ -8,5 +8,6 @@ using LazyArtifacts
     include("crosstalk_unit_test.jl")
     include("interpolation_unit_test.jl")
     include("laser_unit_test.jl")
+    include("lenslet_grid_unit_test.jl")
     include("integration_calibration_test.jl")
 end
