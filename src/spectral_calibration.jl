@@ -305,6 +305,7 @@ function estimate_template(
     )
     nλ = length(λ)
     valid_lenslets = map(is_profile, profiles)
+    any(valid_lenslets) || throw(ArgumentError("estimate_template: no lenslet left with a wavelength solution"))
     transmission = ones(Float64, length(valid_lenslets))
     if regul == 0
         A = zeros(Float64, nλ, nλ)
@@ -548,6 +549,10 @@ Perform spectral calibration in-place, updating the profile models.
 
 # Side Effects
 Updates the `profiles` vector in-place, setting invalid entries to `LensletError` values.
+Lenslets whose refined solution misses their laser lines by more than
+`wavelength_laser_threshold` pixels (see [`laser_residual`](@ref)) become
+`lenslet_laser_mismatch`; those whose lamp fit χ² exceeds `wavelength_lamp_chi2_threshold`
+times the median become `lenslet_lamp_fit_outlier`.
 """
 function spectral_calibration!(
         profiles::AbstractVector{<:Union{Profile, LensletError}},
@@ -560,6 +565,7 @@ function spectral_calibration!(
     )
     @unpack_FastPICParams calib_params
     progressbar = calibration_verbose ? Progress(length(profiles); showspeed = true, desc = "Spectral calibration") : nothing
+    chi2s = fill(NaN, length(profiles)) # lamp fit χ² of the refined lenslets
     tmap!(profiles, profiles, lamp_spectra, laser_spectra, lasers_models, 1:length(profiles); ntasks = ntasks) do profile, lamp_spectrum, laser_spectrum, lasers_model, i
         if !is_profile(profile)
             return profile
@@ -580,8 +586,14 @@ function spectral_calibration!(
             coef = copy(spectral_coefs)
         end
         try
-            coef = spectral_refinement(coef, lamp_spectrum, template, lλ, profile.ycenter - first(profile.bbox)[2], lasers_λs, lasers_model.fwhm, laser_spectrum; rhoend = spectral_refinement_rhoend)
-            @reset profile.spectral_coefs = coef
+            reference_pixel = profile.ycenter - first(profile.bbox)[2]
+            coef = spectral_refinement(coef, lamp_spectrum, template, lλ, reference_pixel, lasers_λs, lasers_model.fwhm, laser_spectrum; rhoend = spectral_refinement_rhoend)
+            if laser_residual(coef, reference_pixel, lasers_model.position, lasers_λs) > wavelength_laser_threshold
+                profile = lenslet_laser_mismatch
+            else
+                @reset profile.spectral_coefs = coef
+                chi2s[i] = lamp_chi2(lamp_spectrum, get_wavelength(profile), template, lλ)
+            end
         catch e
             @debug "Spectral refinement failed for lenslet $i: $e"
             profile = lenslet_spectral_refinement_failed
@@ -591,6 +603,60 @@ function spectral_calibration!(
     end
 
     isnothing(progressbar) || finish!(progressbar)
+    return reject_lamp_fit_outliers!(profiles, chi2s, wavelength_lamp_chi2_threshold)
+end
+
+"""
+    laser_residual(coefs, reference_pixel, positions, lasers_λs)
+
+Largest distance, in pixels, between the laser lines fitted at `positions` and the
+lines of wavelengths `lasers_λs` placed by the wavelength solution `coefs` (see
+[`get_wavelength`](@ref)): the wavelength error at each fitted line divided by the
+local dispersion. `Inf` where the solution does not increase with the pixel.
+"""
+function laser_residual(coefs, reference_pixel, positions, lasers_λs)
+    residual = 0.0
+    for (position, λk) in zip(positions, lasers_λs)
+        u = (position - reference_pixel) / WAVELENGTH_PIXEL_SCALE
+        λ = zero(u)
+        dλ = zero(u)
+        for c in Iterators.reverse(coefs) # Horner scheme for the polynomial and its derivative
+            dλ = dλ * u + λ
+            λ = λ * u + c
+        end
+        dλ /= WAVELENGTH_PIXEL_SCALE
+        dλ > 0 || return Inf
+        residual = max(residual, abs(λ - λk) / dλ)
+    end
+    return residual
+end
+
+"""
+    lamp_chi2(lamp, wavelength, template, template_wavelength)
+
+Reduced χ² (per pixel of nonzero precision) of the lamp spectrum `lamp` fitted by the
+`template` seen through the wavelength solution `wavelength`: the lamp term of
+[`spectral_refinement`](@ref). `Inf` when `lamp` has no valid pixel.
+"""
+function lamp_chi2(lamp, wavelength, template, template_wavelength)
+    n = count(!iszero, lamp.precision)
+    n == 0 && return Inf
+    return 2 * loglikelihood(ScaledL2Loss(), lamp, lamp_model(wavelength, template, template_wavelength)) / n
+end
+
+"""
+    reject_lamp_fit_outliers!(profiles, chi2s, threshold)
+
+Replace by `lenslet_lamp_fit_outlier` the profiles whose lamp fit χ² (`chi2s`, `NaN` for
+lenslets not evaluated) exceeds `threshold` times the median of the evaluated ones.
+"""
+function reject_lamp_fit_outliers!(profiles, chi2s, threshold)
+    evaluated = filter(!isnan, chi2s)
+    isempty(evaluated) && return profiles
+    limit = threshold * median(evaluated)
+    for i in eachindex(profiles, chi2s)
+        chi2s[i] > limit && (profiles[i] = lenslet_lamp_fit_outlier)
+    end
     return profiles
 end
 

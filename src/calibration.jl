@@ -46,6 +46,8 @@ successful calibration is represented by a `Profile`, not by an enum value.
     lenslet_spectral_refinement_failed
     lenslet_spectrum_extraction_failed
     refine_lamp_model_failed
+    lenslet_laser_mismatch # refined wavelength solution misses the fitted laser lines
+    lenslet_lamp_fit_outlier # lamp spectrum badly fitted by the template through the refined wavelength solution
 end
 
 """
@@ -90,6 +92,8 @@ and include sensible defaults for typical SPHERE/IFS data.
 - `spectral_recalibration_loop::Int = 2`: Number of wavelength refinement iterations
 - `spectral_superres::Float64 = 2`: Super-resolution factor for spectral modeling
 - `spectral_refinement_rhoend::Float64 = 1e-6`: Final trust-region radius (stopping tolerance, units of 1e-8 m) of the wavelength refinement
+- `wavelength_laser_threshold::Float64 = 0.3`: Maximum distance (pixels) between the fitted laser lines and their position given by the refined wavelength solution; farther lenslets are rejected (`lenslet_laser_mismatch`)
+- `wavelength_lamp_chi2_threshold::Float64 = 10`: Maximum reduced χ² of the lamp fit after wavelength refinement, in units of its median over the lenslets; worse lenslets are rejected (`lenslet_lamp_fit_outlier`)
 - `template_regul::Float64 = 0.1`: Tikhonov regularization parameter
 - `template_zero_boundary_regul::Float64 = 10.0`: Tikhonov regularization parameter for the zero boundary condition
 
@@ -150,6 +154,8 @@ Assertion checks validate parameter consistency and ranges.
     laser_extract_restrict::Float64 = 0.0 # minimum relative amplitude of the profile to consider when extracting the spectrum
     spectral_superres::Float64 = 2 # super-resolution factor when fitting the spectral model
     spectral_refinement_rhoend::Float64 = 1.0e-6 # stopping tolerance of the wavelength refinement (units of 1e-8 m); 1e-6 moves λ by ~1e-5 nm
+    wavelength_laser_threshold::Float64 = 0.3 # reject a lenslet whose refined wavelength solution puts a laser line farther (pixels) from its fitted position; Inf disables
+    wavelength_lamp_chi2_threshold::Float64 = 10.0 # reject a lenslet whose lamp fit χ² exceeds this many times the median over the lenslets; Inf disables
     template_regul::Float64 = 0.1 # Tikhonov regularization parameter for spectral recalibration
     template_zero_boundary_regul::Float64 = 10.0 # Tikhonov regularization parameter for the zero boundary condition in spectral recalibration
 
