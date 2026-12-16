@@ -109,6 +109,22 @@
         @test fitted.cfwhm ≈ truth.cfwhm atol = 1.0e-4
     end
 
+    @testset "optimizer tolerances are parameters" begin
+        params = FastPICParams()
+        @test params.fit_profile_rhoend == 1.0e-5
+        @test params.spectral_refinement_rhoend == 1.0e-6
+        bbox = CartesianIndices((100:104, 2:42))
+        truth = FastPIC.Profile(Float64, bbox, [2.2, 0.005], [102.3, -0.01])
+        values = zeros(110, 45)
+        values[bbox] .= truth() .* reshape(range(1, 2; length = 41), 1, :)
+        data = WeightedArray(values, ones(110, 45))
+        start = FastPIC.Profile(Float32, bbox, [2.5, 0.0], [102.0, 0.0])
+        loose = FastPIC.fit_profile(data, start)
+        tight = FastPIC.fit_profile(data, start; rhoend = 1.0e-9)
+        @test loose.cx ≈ tight.cx atol = 1.0e-5
+        @test loose.cfwhm ≈ tight.cfwhm atol = 1.0e-5
+    end
+
     @testset "estimate_shift* take keyword options" begin
         profile = FastPIC.Profile(Float64, CartesianIndices((100:104, 2:42)), [2.5], [102.0])
         truth = FastPIC.Profile(Float64, profile.bbox, [2.5], [102.3])

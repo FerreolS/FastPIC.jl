@@ -78,6 +78,7 @@ and include sensible defaults for typical SPHERE/IFS data.
 - `profile_loop::Int = 2`: Number of profile refinement iterations
 - `lamp_cfwhms_init::VecOrMat{R}`: Initial FWHM coefficients for profiles
 - `fit_profile_maxeval::Int = 10_000`: Maximum evaluations for profile optimization
+- `fit_profile_rhoend::Float64 = 1e-5`: Final trust-region radius (stopping tolerance, scaled units) of the profile optimization
 - `lamp_extract_restrict::Float64 = 0`: Minimum profile amplitude for extraction
 - `outliers_threshold::Float64 = 3.0`: Sigma threshold for outlier filtering
 
@@ -88,6 +89,7 @@ and include sensible defaults for typical SPHERE/IFS data.
 - `laser_extract_restrict::Float64 = 0`: Minimum amplitude for laser extraction
 - `spectral_recalibration_loop::Int = 2`: Number of wavelength refinement iterations
 - `spectral_superres::Float64 = 2`: Super-resolution factor for spectral modeling
+- `spectral_refinement_rhoend::Float64 = 1e-6`: Final trust-region radius (stopping tolerance, units of 1e-8 m) of the wavelength refinement
 - `template_regul::Float64 = 0.1`: Tikhonov regularization parameter
 - `template_zero_boundary_regul::Float64 = 10.0`: Tikhonov regularization parameter for the zero boundary condition
 
@@ -130,6 +132,7 @@ Assertion checks validate parameter consistency and ranges.
     lamp_cfwhms_init::VecOrMat{R} = vcat(2.35, zeros(profile_order))
     #@assert size(lamp_cfwhms_init, 2) ≤ 2
     fit_profile_maxeval::Int = 10_000
+    fit_profile_rhoend::Float64 = 1.0e-5 # stopping tolerance of the profile fit (scaled units); 1e-5 moves centers by < 1e-5 px
     fit_profile_verbose::Bool = false
     lamp_extract_restrict::Float64 = 0.0 # minimum relative amplitude of the profile to consider when extracting the spectrum
     outliers_threshold::Float64 = 3.0 # threshold (in sigma) to consider a lenslet spectrum as an outlier when filtering the lamp spectra
@@ -146,6 +149,7 @@ Assertion checks validate parameter consistency and ranges.
 
     laser_extract_restrict::Float64 = 0.0 # minimum relative amplitude of the profile to consider when extracting the spectrum
     spectral_superres::Float64 = 2 # super-resolution factor when fitting the spectral model
+    spectral_refinement_rhoend::Float64 = 1.0e-6 # stopping tolerance of the wavelength refinement (units of 1e-8 m); 1e-6 moves λ by ~1e-5 nm
     template_regul::Float64 = 0.1 # Tikhonov regularization parameter for spectral recalibration
     template_zero_boundary_regul::Float64 = 10.0 # Tikhonov regularization parameter for the zero boundary condition in spectral recalibration
 

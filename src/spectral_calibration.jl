@@ -424,7 +424,7 @@ function laser_lines(::Val{N}, λ, fwhm_pixels, lasers_λs) where {N}
 end
 
 """
-    spectral_refinement(coefs, lamp, lamp_template, wavelength, reference_pixel, lasers_λs, fwhm_pixels, laser)
+    spectral_refinement(coefs, lamp, lamp_template, wavelength, reference_pixel, lasers_λs, fwhm_pixels, laser; rhoend = 1e-6)
 
 Refine wavelength calibration coefficients using both lamp and laser data.
 
@@ -440,11 +440,12 @@ and laser line fits.
 - `lasers_λs::Vector{Float64}`: Known laser wavelengths
 - `fwhm_pixels::Vector{Float64}`: Laser line widths in pixels
 - `laser::WeightedArray`: Observed laser spectrum
+- `rhoend::Real = 1e-6`: Final trust-region radius of NEWUOA (stopping tolerance, units of 1e-8 m)
 
 # Returns
 - `Vector{Float64}`: Refined wavelength calibration coefficients
 """
-function spectral_refinement(coefs, lamp, lamp_template, wavelength, reference_pixel, lasers_λs, fwhm_pixels, laser)
+function spectral_refinement(coefs, lamp, lamp_template, wavelength, reference_pixel, lasers_λs, fwhm_pixels, laser; rhoend = 1.0e-6)
     nlines = Val(length(lasers_λs))
     function loss(x)
         wvlngth = get_wavelength(x, reference_pixel, axes(lamp, 1))
@@ -454,7 +455,7 @@ function spectral_refinement(coefs, lamp, lamp_template, wavelength, reference_p
     #scale = 1e-7 .* vcat(10. .^ (-(1:length(coefs))))
     scale = 1.0e-8 .* ones(length(coefs))
     coefs = Vector{Float64}(coefs) # Newuoa updates a DenseVector{Float64} in place; laser_calibration returns an SVector
-    Newuoa.optimize!(loss, coefs, 1, 1.0e-9; scale = scale, check = false, maxeval = 10_000, verbose = 0)
+    Newuoa.optimize!(loss, coefs, 1, rhoend; scale = scale, check = false, maxeval = 10_000, verbose = 0)
     return coefs
 end
 
@@ -582,7 +583,7 @@ function spectral_calibration!(
             coef = copy(spectral_coefs)
         end
         try
-            coef = spectral_refinement(coef, lamp_spectrum, template, lλ, profile.ycenter - first(profile.bbox)[2], lasers_λs, lasers_model.fwhm, laser_spectrum)
+            coef = spectral_refinement(coef, lamp_spectrum, template, lλ, profile.ycenter - first(profile.bbox)[2], lasers_λs, lasers_model.fwhm, laser_spectrum; rhoend = spectral_refinement_rhoend)
             @reset profile.spectral_coefs = coef
         catch e
             @debug "Spectral refinement failed for lenslet $i: $e"

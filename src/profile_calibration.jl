@@ -25,7 +25,7 @@ function calibrate_profile!(
         end
 
         try
-            result = fit_profile(lamp, profile; maxeval = fit_profile_maxeval, verbose = fit_profile_verbose)
+            result = fit_profile(lamp, profile; maxeval = fit_profile_maxeval, rhoend = fit_profile_rhoend, verbose = fit_profile_verbose)
             isnothing(progressbar) || next!(progressbar)
             return result
         catch e
@@ -64,7 +64,7 @@ end
 
 
 """
-    fit_profile(data::WeightedArray{T,N}, profile::Profile{T2,M}; maxeval=10_000, verbose=false, relative=false) where {T,T2,N,M}
+    fit_profile(data::WeightedArray{T,N}, profile::Profile{T2,M}; maxeval=10_000, rhoend=1e-5, verbose=false, relative=false) where {T,T2,N,M}
 
 Fit a profile model to weighted data using maximum likelihood estimation.
 
@@ -75,6 +75,7 @@ and the input data. Uses the NEWUOA algorithm for derivative-free optimization.
 - `data::WeightedArray{T,N}`: Input weighted data to fit
 - `profile::Profile{T2,M}`: Initial profile model to optimize
 - `maxeval::Int = 10_000`: Maximum number of function evaluations
+- `rhoend::Real = 1e-5`: Final trust-region radius of NEWUOA (stopping tolerance, scaled units)
 - `verbose::Bool = false`: Enable optimization verbose output
 - `relative::Bool = false`: If true, use data directly; if false, extract profile bbox
 
@@ -94,6 +95,7 @@ function fit_profile(
         data::WeightedArray{T, N},
         profile::Profile{T2, M};
         maxeval = 10_000,
+        rhoend = 1.0e-5,
         verbose = false,
         relative = false
     ) where {T, T2, N, M}
@@ -116,7 +118,7 @@ function fit_profile(
     else
         f = x -> loglikelihood(ScaledL2Loss(dims = 1, nonnegative = true), d, re(x)())
     end
-    Newuoa.optimize!(f, vec, 1.0e-2, 1.0e-9; scale = scale, check = false, maxeval = maxeval, verbose = verbose)
+    Newuoa.optimize!(f, vec, 1.0e-2, rhoend; scale = scale, check = false, maxeval = maxeval, verbose = verbose)
 
     any(isnan.(vec)) &&  throw("NaN found in profile for lenslet $i")
 
