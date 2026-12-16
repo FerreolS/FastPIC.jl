@@ -241,7 +241,9 @@ end
 
 function cross_correlation(λ, lasers, laser_line_width, lasers_λs)
     T = Float64
-    F = LinOpDFT(T, (2048, 2048))
+    # FFTW.ESTIMATE: the default MEASURE picks the algorithm by timing it, so the rounding of
+    # the result, and the calibration, would change from one Julia session to the next.
+    F = LinOpDFT(T, (2048, 2048); flags = FFTW.ESTIMATE)
     Δλ = (λ[end] - λ[1]) / (length(λ) - 1)
 
     # The correlations are linear in the templates: sum the templates (and their squares)

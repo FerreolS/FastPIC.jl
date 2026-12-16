@@ -128,6 +128,8 @@ using Accessors,
     WeightedData,
     ZippedArrays
 
+import FFTW
+
 import Accessors: @reset
 import WeightedData: ScaledL2Loss, get_value, loglikelihood
 
