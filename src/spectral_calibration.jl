@@ -317,9 +317,8 @@ It builds a sparse matrix that represents the interpolation and integration proc
 - [`build_sparse_interpolation_integration_matrix`](@ref)
 """
 function lamp_model(λ, spectrum_template, template_wavelength)
-    lo, up = get_lower_uppersamples(λ)
-    model = build_sparse_interpolation_integration_matrix(template_wavelength, lo, up) * spectrum_template
-    return model
+    model = similar(spectrum_template, float(eltype(spectrum_template)), length(λ))
+    return integrate_interpolated!(model, template_wavelength, λ, spectrum_template)
 end
 
 

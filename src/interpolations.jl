@@ -142,6 +142,56 @@ function build_sparse_interpolation_integration_coordinate_list(knots::AbstractA
     return L[1:(c - 1)], C[1:(c - 1)], V[1:(c - 1)]
 end
 
+"""
+    integrate_interpolated!(out, knots, λ, values; kernel = CatmullRomSpline{T}())
+
+Allocation-free equivalent of
+`build_sparse_interpolation_integration_matrix(knots, get_lower_uppersamples(λ)...) * values`:
+`out[l]` is the integral of the function interpolated from `values` (sampled at `knots`)
+over the `l`-th bin of `λ`.
+
+Throws an `ArgumentError` when the bins are not increasing or are, on average, wider than
+`knots`, the cases where the sparse builder fails.
+"""
+function integrate_interpolated!(out, knots::AbstractRange{T}, λ, values; kernel::K = CatmullRomSpline{T}()) where {T, K <: Kernel}
+    lk = length(kernel)
+    col = length(knots)
+    n = length(λ)
+    n == length(out) || throw(DimensionMismatch("out and λ must have the same length"))
+    n ≥ 2 || throw(ArgumentError("at least two wavelengths are needed to define bins"))
+    used = 0
+    @inbounds for l in 1:n
+        lsample = l == 1 ? (3 * λ[1] - λ[2]) / 2 : (λ[l - 1] + λ[l]) / 2
+        usample = l == n ? (3 * λ[n] - λ[n - 1]) / 2 : (λ[l] + λ[l + 1]) / 2
+        uoff, uweights = InterpolationKernels.compute_offset_and_weights(kernel, T(find_index(knots, usample) - 1 / 2))
+        loff, lweights = InterpolationKernels.compute_offset_and_weights(kernel, T(find_index(knots, lsample) - 1 / 2))
+        first_col = round(Int, loff) + 1
+        lv = round(Int, uoff) + 1 - first_col + lk - 1
+        lv ≥ lk - 1 || throw(ArgumentError("integrate_interpolated!: wavelength bins are not increasing"))
+        used += lv
+        used ≤ col * n || throw(ArgumentError("integrate_interpolated!: wavelength bins are wider than the knot grid"))
+        # weights: 1 inside the bin, reverse cumulative kernel weights on both edges
+        s = zero(T)
+        for k in 1:lv
+            w = one(T)
+            if k ≥ lv - lk + 2
+                w = zero(T)
+                for r in (k - (lv - lk + 1) + 1):lk
+                    w += uweights[r]
+                end
+            end
+            if k ≤ lk - 1
+                for r in (k + 1):lk
+                    w -= lweights[r]
+                end
+            end
+            s += w * values[clamp(first_col + k, 1, col)]
+        end
+        out[l] = s
+    end
+    return out
+end
+
 build_sparse_interpolation_integration_matrix(knots, profile::Profile) = build_sparse_interpolation_integration_matrix(Float64, knots, profile)
 
 function build_sparse_interpolation_integration_matrix(::Type{T}, knots, profile::Profile; kernel::Kernel{T, N} = CatmullRomSpline{T}()) where {T, N}
