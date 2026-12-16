@@ -42,6 +42,10 @@
         noisy = WeightedArray(3 .* model .+ 0.1 .* cos.(1:41), precision)
         @test FastPIC.lamp_chi2(noisy, wavelength, template, knots) ≈ 2 * loglikelihood(ScaledL2Loss(), noisy, model) / 38
         @test FastPIC.lamp_chi2(WeightedArray(model, zeros(41)), wavelength, template, knots) == Inf
+        half = [i <= 20 ? 0.0 : 1.0 for i in 1:41] # 21 valid pixels of 41
+        @test isfinite(FastPIC.lamp_chi2(WeightedArray(3 .* model, half), wavelength, template, knots))
+        half[21] = 0                                # 20 of 41
+        @test FastPIC.lamp_chi2(WeightedArray(3 .* model, half), wavelength, template, knots) == Inf
     end
 
     @testset "reject_lamp_fit_outliers!" begin

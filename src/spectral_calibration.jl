@@ -510,14 +510,10 @@ function recalibrate_wavelengths(
             if !is_profile(profile)
                 return profile
             end
-            spectral_coefs = profile.spectral_coefs
-            if (order + 1) > length(spectral_coefs)
-                coef = vcat(spectral_coefs, zeros(order - length(spectral_coefs) + 1))
-            else
-                coef = copy(spectral_coefs)
-            end
+            keep = usable_lines(lasers_model[i])
+            coef = pad_coefs(profile.spectral_coefs, min(order, length(keep)))
             try
-                coef = spectral_refinement(coef, lamp_spectra[i], template, lλ, profile.ycenter - first(profile.bbox)[2], lasers_λs, lasers_model[i].fwhm, laser_spectra[i])
+                coef = spectral_refinement(coef, lamp_spectra[i], template, lλ, profile.ycenter - first(profile.bbox)[2], lasers_λs[keep], lasers_model[i].fwhm[keep], laser_spectra[i])
                 @reset profile.spectral_coefs = coef
             catch e
                 @debug "Spectral refinement failed for lenslet $i: $e"
@@ -549,6 +545,8 @@ Perform spectral calibration in-place, updating the profile models.
 
 # Side Effects
 Updates the `profiles` vector in-place, setting invalid entries to `LensletError` values.
+Only the usable laser lines of each lenslet are used (see [`usable_lines`](@ref)), and the
+polynomial order is at most their number (`min(spectral_final_order, nlines)`).
 Lenslets whose refined solution misses their laser lines by more than
 `wavelength_laser_threshold` pixels (see [`laser_residual`](@ref)) become
 `lenslet_laser_mismatch`; those whose lamp fit χ² exceeds `wavelength_lamp_chi2_threshold`
@@ -579,16 +577,12 @@ function spectral_calibration!(
             return lenslet_missing_wavelength
         end
 
-        spectral_coefs = profile.spectral_coefs
-        if (spectral_final_order + 1) > length(spectral_coefs)
-            coef = vcat(spectral_coefs, zeros(spectral_final_order - length(spectral_coefs) + 1))
-        else
-            coef = copy(spectral_coefs)
-        end
+        keep = usable_lines(lasers_model)
+        coef = pad_coefs(profile.spectral_coefs, min(spectral_final_order, length(keep)))
         try
             reference_pixel = profile.ycenter - first(profile.bbox)[2]
-            coef = spectral_refinement(coef, lamp_spectrum, template, lλ, reference_pixel, lasers_λs, lasers_model.fwhm, laser_spectrum; rhoend = spectral_refinement_rhoend)
-            if laser_residual(coef, reference_pixel, lasers_model.position, lasers_λs) > wavelength_laser_threshold
+            coef = spectral_refinement(coef, lamp_spectrum, template, lλ, reference_pixel, lasers_λs[keep], lasers_model.fwhm[keep], laser_spectrum; rhoend = spectral_refinement_rhoend)
+            if laser_residual(coef, reference_pixel, lasers_model.position[keep], lasers_λs[keep]) > wavelength_laser_threshold
                 profile = lenslet_laser_mismatch
             else
                 @reset profile.spectral_coefs = coef
@@ -605,6 +599,9 @@ function spectral_calibration!(
     isnothing(progressbar) || finish!(progressbar)
     return reject_lamp_fit_outliers!(profiles, chi2s, wavelength_lamp_chi2_threshold)
 end
+
+# coefficients of a wavelength solution of polynomial order `order`: those of `coefs`, completed with zeros
+pad_coefs(coefs, order) = vcat(coefs[1:min(end, order + 1)], zeros(max(0, order + 1 - length(coefs))))
 
 """
     laser_residual(coefs, reference_pixel, positions, lasers_λs)
@@ -636,11 +633,12 @@ end
 
 Reduced χ² (per pixel of nonzero precision) of the lamp spectrum `lamp` fitted by the
 `template` seen through the wavelength solution `wavelength`: the lamp term of
-[`spectral_refinement`](@ref). `Inf` when `lamp` has no valid pixel.
+[`spectral_refinement`](@ref). `Inf` when fewer than half of the pixels of `lamp` are
+valid: the lamp then cannot check the solution.
 """
 function lamp_chi2(lamp, wavelength, template, template_wavelength)
     n = count(!iszero, lamp.precision)
-    n == 0 && return Inf
+    2n < length(lamp) && return Inf
     return 2 * loglikelihood(ScaledL2Loss(), lamp, lamp_model(wavelength, template, template_wavelength)) / n
 end
 
@@ -681,6 +679,12 @@ Extract and fit laser spectra to establish initial wavelength calibrations.
 
 # Side Effects
 Updates the `profiles` vector in-place, setting invalid entries to `LensletError` values.
+
+A laser line that is inconsistent with the others (see [`select_laser_lines`](@ref)),
+e.g. because of bad pixels, is dropped: it gets a `NaN` position in the returned laser
+model and the laser spectrum is masked around it. The initial solution is then fitted on
+the remaining lines, with a polynomial order of at most their number minus one. Lenslets
+left with fewer than two lines become `lenslet_missing_wavelength`.
 """
 function laser_calibration!(
         profiles,
@@ -706,29 +710,13 @@ function laser_calibration!(
     valid_lenslets = map(is_profile, profiles)
     progressbar = calibration_verbose ? Progress(sum(valid_lenslets); showspeed = true, desc = "Spectral calibration") : nothing
 
+    # first pass: fit all the lines of every lenslet
     tforeach(findall(valid_lenslets); ntasks = ntasks) do i
         profile = profiles[i]
         if sum(view(lasers, profile.bbox).precision) != 0
             try
                 laser_spectra[i] = extract_spectrum(lasers, profile; restrict = laser_extract_restrict)
                 las[i] = fit_laser(laser_spectra[i], laser_model)
-
-                if std(las[i].position .- laser_model.position) > 1
-                    throw("Laser position too far from initial guess for lenslet $i, $(las[i].position), $(laser_model.position)")
-                end
-                W = get_laser_precision(las[i], laser_spectra[i])
-                if any(diag(W) .< 1.0e-6)
-                    throw("W singular  for lenslet $i")
-                end
-                coefs = laser_calibration(
-                    spectral_initial_order, profile.ycenter - first(profile.bbox)[2], lasers_λs, las[i].position, W
-                )
-                if any(isnan.(coefs))
-                    throw("NaN found in coefs for lenslet $i")
-                end
-                @reset profile.spectral_coefs = coefs
-                λs[i] = get_wavelength(profile)
-                profiles[i] = profile
             catch e
                 @debug "Error on lenslet $i" exception = (e, catch_backtrace())
                 profiles[i] = lenslet_missing_wavelength
@@ -737,5 +725,111 @@ function laser_calibration!(
         isnothing(progressbar) || next!(progressbar)
     end
     isnothing(progressbar) || finish!(progressbar)
+
+    # second pass: drop the lines inconsistent with the others, then calibrate on the remaining ones
+    fitted = filter(i -> las[i] isa LaserModel && is_profile(profiles[i]), eachindex(las))
+    pattern, fwhms = laser_line_pattern(las[fitted], laser_spectra[fitted], laser_model)
+    tforeach(fitted; ntasks = ntasks) do i
+        profile = profiles[i]
+        try
+            selected = select_laser_lines(las[i], laser_spectra[i], pattern, fwhms; tolerance = laser_line_tolerance)
+            isnothing(selected) && throw("fewer than 2 usable laser lines for lenslet $i")
+            model, spectrum = selected
+            keep = usable_lines(model)
+            W = get_laser_precision(LaserModel(model.position[keep], model.fwhm[keep]), spectrum)
+            if any(diag(W) .< 1.0e-6)
+                throw("W singular  for lenslet $i")
+            end
+            coefs = laser_calibration(
+                min(spectral_initial_order, length(keep) - 1), profile.ycenter - first(profile.bbox)[2], lasers_λs[keep], model.position[keep], W
+            )
+            if any(isnan.(coefs))
+                throw("NaN found in coefs for lenslet $i")
+            end
+            las[i] = model
+            laser_spectra[i] = spectrum
+            @reset profile.spectral_coefs = coefs
+            λs[i] = get_wavelength(profile)
+            profiles[i] = profile
+        catch e
+            @debug "Error on lenslet $i" exception = (e, catch_backtrace())
+            profiles[i] = lenslet_missing_wavelength
+        end
+    end
     return laser_spectra, las, λs
+end
+
+"""
+    usable_lines(laser::LaserModel)
+
+Indices of the laser lines of `laser` that can be used: those not dropped by
+[`select_laser_lines`](@ref) (a dropped line has a `NaN` position).
+"""
+usable_lines(laser::LaserModel) = findall(isfinite, laser.position)
+
+# lines whose amplitude precision is lower carry no information (masked pixels)
+const LASER_MIN_PRECISION = 1.0e-6
+# accepted range of a line FWHM, relative to the median FWHM of that line over the lenslets
+const LASER_FWHM_RANGE = (0.5, 2.0)
+
+"""
+    laser_line_pattern(lasers, spectra, initial)
+
+Typical positions and FWHMs of the laser lines in a lenslet: their medians over the
+lenslets whose lines all carry information. Returns the positions and FWHMs of the
+`initial` model when no lenslet qualifies.
+"""
+function laser_line_pattern(lasers, spectra, initial::LaserModel)
+    complete = [
+        m for (m, s) in zip(lasers, spectra)
+            if all(≥(LASER_MIN_PRECISION), diag(get_laser_precision(m, s)))
+    ]
+    isempty(complete) && return copy(initial.position), copy(initial.fwhm)
+    positions = reduce(hcat, [m.position for m in complete])
+    fwhms = reduce(hcat, [m.fwhm for m in complete])
+    return vec(median(positions; dims = 2)), vec(median(fwhms; dims = 2))
+end
+
+"""
+    select_laser_lines(laser, spectrum, pattern, fwhms; tolerance = 1.0, min_lines = 2)
+
+Check the lines of the laser fit `laser` of `spectrum` against the typical line
+`pattern` and `fwhms` (see [`laser_line_pattern`](@ref)). A line is dropped when it
+carries no information (masked pixels), when its FWHM is outside
+`LASER_FWHM_RANGE` times the typical one, or when its position is farther than
+`tolerance` pixels from the one given by the pattern shifted to the other lines (the
+median shift of the lines).
+
+Returns `(laser, spectrum)` unchanged when all the lines are kept, `nothing` when fewer
+than `min_lines` remain, and otherwise a copy of `spectrum` masked around the dropped
+lines with a refit of the remaining lines, the dropped ones having a `NaN` position
+and FWHM.
+"""
+function select_laser_lines(laser::LaserModel, spectrum, pattern, fwhms; tolerance = 1.0, min_lines = 2)
+    informative = diag(get_laser_precision(laser, spectrum)) .≥ LASER_MIN_PRECISION
+    count(informative) ≥ min_lines || return nothing
+    offsets = laser.position .- pattern
+    shift = median(offsets[informative])
+    ratio = laser.fwhm ./ fwhms
+    good = informative .& (abs.(offsets .- shift) .≤ tolerance) .&
+        (LASER_FWHM_RANGE[1] .≤ ratio .≤ LASER_FWHM_RANGE[2])
+    all(good) && return laser, spectrum
+    count(good) ≥ min_lines || return nothing
+
+    masked = deepcopy(spectrum)
+    n = length(masked)
+    for k in findall(!, good)
+        center = pattern[k] + shift
+        halfwidth = 2 * fwhms[k] + tolerance
+        masked.precision[max(1, floor(Int, center - halfwidth)):min(n, ceil(Int, center + halfwidth))] .= 0
+    end
+    refit = fit_laser(masked, LaserModel(pattern[good] .+ shift, fwhms[good]))
+    offsets = refit.position .- pattern[good]
+    all(abs.(offsets .- median(offsets)) .≤ tolerance) || return nothing
+
+    position = fill(NaN, length(pattern))
+    fwhm = fill(NaN, length(pattern))
+    position[good] .= refit.position
+    fwhm[good] .= refit.fwhm
+    return LaserModel(position, fwhm), masked
 end
