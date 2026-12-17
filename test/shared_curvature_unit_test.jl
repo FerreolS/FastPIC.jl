@@ -64,5 +64,17 @@
         @test refined ≈ t rtol = 1.0e-6
     end
 
+    @testset "fit_offset_slope fits the lines with the curvature fixed" begin
+        t = truths[7]
+        @test FastPIC.fit_offset_slope(models[7], spectra[7], ref, lasers_λs, t[3:3]) ≈ t rtol = 1.0e-9
+        # lenslet 2 lost line 2: the two remaining lines still give the solution
+        @test FastPIC.fit_offset_slope(models[2], spectra[2], ref, lasers_λs, [curvature]) ≈ truths[2] rtol = 1.0e-9
+        # no fixed coefficient: a straight line through the lines
+        straight = [1.12e-6, 2.2e-7]
+        straight_lines = crossing.(Ref(straight), lasers_λs)
+        @test FastPIC.fit_offset_slope(FastPIC.LaserModel(straight_lines, fill(2.0, 3)), spectrum(straight_lines), ref, lasers_λs, Float64[]) ≈ straight rtol = 1.0e-9
+    end
+
     @test FastPICParams().shared_curvature_neighbours == 50
+    @test FastPICParams().lamp_wavelength_refinement
 end

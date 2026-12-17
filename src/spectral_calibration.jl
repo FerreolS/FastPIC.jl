@@ -556,7 +556,11 @@ Only the usable laser lines of each lenslet are used (see [`usable_lines`](@ref)
 polynomial order is at most their number (`min(spectral_final_order, nlines)`). With
 `shared_curvature_neighbours > 0`, the coefficients of order ≥ 2 shared by
 [`share_curvature!`](@ref) stay fixed and only the offset and the slope are refined: the
-solutions keep the order `spectral_initial_order`.
+solutions keep the order `spectral_initial_order`. With `lamp_wavelength_refinement = false`
+the lamp does not move the solutions of the lenslets whose laser lines are all usable: offset
+and slope are refitted to the laser lines alone (see [`fit_offset_slope`](@ref)), or the
+laser-only solutions are kept without shared curvature. Lenslets that lost a line are still
+refined with the lamp, which then predicts the missing line better than the remaining ones.
 Lenslets whose refined solution misses their laser lines by more than
 `wavelength_laser_threshold` pixels (see [`laser_residual`](@ref)) become
 `lenslet_laser_mismatch`; those whose lamp fit χ² exceeds `wavelength_lamp_chi2_threshold`
@@ -598,7 +602,12 @@ function spectral_calibration!(
         try
             reference_pixel = profile.ycenter - first(profile.bbox)[2]
             lw = lenslet_warp(warp, profile)
-            coef = spectral_refinement(coef, lamp_spectrum, template, lλ, reference_pixel, lasers_λs[keep], lasers_model.fwhm[keep], laser_spectrum; rhoend = spectral_refinement_rhoend, warp = lw, fixed = fixed)
+            coef = if !lamp_wavelength_refinement && length(keep) == length(lasers_λs)
+                # all lines usable: they are more precise than the lamp, which only checks the solution (χ²)
+                isempty(fixed) ? profile.spectral_coefs : fit_offset_slope(lasers_model, laser_spectrum, reference_pixel, lasers_λs, fixed)
+            else
+                spectral_refinement(coef, lamp_spectrum, template, lλ, reference_pixel, lasers_λs[keep], lasers_model.fwhm[keep], laser_spectrum; rhoend = spectral_refinement_rhoend, warp = lw, fixed = fixed)
+            end
             if laser_residual(coef, reference_pixel, lasers_model.position[keep], lasers_λs[keep]) > wavelength_laser_threshold
                 profile = lenslet_laser_mismatch
             else
@@ -803,16 +812,26 @@ function share_curvature!(profiles, lasers_models, laser_spectra, lasers_λs, or
         profile = profiles[i]
         nearest, _ = knn(tree, collect(profile.position), k)
         shared = [median(curvatures[j][n] for j in nearest) for n in 1:(order - 1)]
-        model = lasers_models[i]
-        keep = usable_lines(model)
-        W = get_laser_precision(LaserModel(model.position[keep], model.fwhm[keep]), laser_spectra[i])
-        u = (model.position[keep] .- (profile.ycenter - first(profile.bbox)[2])) ./ WAVELENGTH_PIXEL_SCALE
-        A = [ones(length(u)) u]
-        b = lasers_λs[keep] .- sum(shared[n] .* u .^ (n + 1) for n in eachindex(shared))
-        @reset profile.spectral_coefs = vcat((A' * W * A) \ (A' * W * b), shared)
+        @reset profile.spectral_coefs = fit_offset_slope(lasers_models[i], laser_spectra[i], profile.ycenter - first(profile.bbox)[2], lasers_λs, shared)
         profiles[i] = profile
     end
     return profiles
+end
+
+"""
+    fit_offset_slope(laser, laser_spectrum, reference_pixel, lasers_λs, fixed)
+
+Wavelength solution through the usable lines of `laser` (see [`usable_lines`](@ref)) whose
+coefficients of order ≥ 2 are `fixed`: offset and slope are the weighted least-squares fit
+of the line positions, weighted by their precision in `laser_spectrum`.
+"""
+function fit_offset_slope(laser, laser_spectrum, reference_pixel, lasers_λs, fixed)
+    keep = usable_lines(laser)
+    W = get_laser_precision(LaserModel(laser.position[keep], laser.fwhm[keep]), laser_spectrum)
+    u = (laser.position[keep] .- reference_pixel) ./ WAVELENGTH_PIXEL_SCALE
+    A = [ones(length(u)) u]
+    b = lasers_λs[keep] .- sum((fixed[n] .* u .^ (n + 1) for n in eachindex(fixed)); init = zeros(length(u)))
+    return vcat((A' * W * A) \ (A' * W * b), fixed)
 end
 
 """
