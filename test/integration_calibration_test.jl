@@ -29,20 +29,20 @@
     # The lamp template estimated from a few lenslets is too loose: it biases every wavelength
     # solution by ~0.6 px at the laser lines, and the rejection of unreliable solutions would
     # (rightly) discard all the lenslets. This smoke test of the pipeline disables it.
-    no_rejection = (; wavelength_laser_threshold=Inf, wavelength_lamp_chi2_threshold=Inf)
-    calib_params = FastPICParams(; nλ=nλ, pixelwise_transmission=true, no_rejection...)
+    no_rejection = (; wavelength_laser_threshold = Inf, wavelength_lamp_chi2_threshold = Inf)
+    calib_params = FastPICParams(; nλ = nλ, pixelwise_transmission = true, no_rejection...)
     profiles, template, transmission, lλ, lenslet_width, lenslet_θ, poly_coefs, warp = calibrate(
         lamp,
         lasers,
-        calib_params=calib_params,
-        valid_lenslets=valid_lenslets,
+        calib_params = calib_params,
+        valid_lenslets = valid_lenslets,
     )
 
 
     λ = lλ[10:2:end]
-    PIC = build_PIC_operators(profiles; Npix=301, λ, lenslet_width, pad=5)
+    PIC = build_PIC_operators(profiles; Npix = 301, λ, lenslet_width, pad = 5)
 
-    lamp_spectra = extract_spectra(lamp, profiles; transmission=transmission, restrict=0, nonnegative=true)
+    lamp_spectra = extract_spectra(lamp, profiles; transmission = transmission, restrict = 0, nonnegative = true)
 
     data = flatten_spectra(lamp_spectra)
     out = PIC' * data.value
@@ -60,8 +60,8 @@
     @test all(isfinite, out)
 
     @testset "spectral_final_order == spectral_initial_order" begin
-        params = FastPICParams(; nλ=nλ, spectral_initial_order=2, spectral_final_order=2, no_rejection...)
-        same_order_profiles = first(calibrate(lamp, lasers; calib_params=params, valid_lenslets=valid_lenslets[1:8]))
+        params = FastPICParams(; nλ = nλ, spectral_initial_order = 2, spectral_final_order = 2, no_rejection...)
+        same_order_profiles = first(calibrate(lamp, lasers; calib_params = params, valid_lenslets = valid_lenslets[1:8]))
         calibrated = filter(is_profile, same_order_profiles)
         @test !isempty(calibrated)
         @test all(p -> length(p.spectral_coefs) == 3, calibrated)
