@@ -424,7 +424,7 @@ function laser_lines(::Val{N}, λ, fwhm_pixels, lasers_λs) where {N}
 end
 
 """
-    spectral_refinement(coefs, lamp, lamp_template, wavelength, reference_pixel, lasers_λs, fwhm_pixels, laser; rhoend = 1e-6, warp = LensletWarp(0, 0, 0))
+    spectral_refinement(coefs, lamp, lamp_template, wavelength, reference_pixel, lasers_λs, fwhm_pixels, laser; rhoend = 1e-6, warp = LensletWarp(0.0, 1.0, 0.0, 0.0))
 
 Refine wavelength calibration coefficients using both lamp and laser data.
 
@@ -446,7 +446,7 @@ and laser line fits.
 # Returns
 - `Vector{Float64}`: Refined wavelength calibration coefficients
 """
-function spectral_refinement(coefs, lamp, lamp_template, wavelength, reference_pixel, lasers_λs, fwhm_pixels, laser; rhoend = 1.0e-6, warp = LensletWarp(0, 0, 0))
+function spectral_refinement(coefs, lamp, lamp_template, wavelength, reference_pixel, lasers_λs, fwhm_pixels, laser; rhoend = 1.0e-6, warp = LensletWarp(0.0, 1.0, 0.0, 0.0))
     nlines = Val(length(lasers_λs))
     function loss(x)
         wvlngth = get_wavelength(x, reference_pixel, axes(lamp, 1))

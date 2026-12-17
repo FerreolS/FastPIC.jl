@@ -97,7 +97,7 @@ and include sensible defaults for typical SPHERE/IFS data.
 - `wavelength_lamp_chi2_threshold::Float64 = 15`: Maximum reduced χ² of the lamp fit after wavelength refinement, in units of its median over the lenslets; worse lenslets are rejected (`lenslet_lamp_fit_outlier`)
 - `template_regul::Float64 = 0.1`: Tikhonov regularization parameter
 - `template_zero_boundary_regul::Float64 = 10.0`: Tikhonov regularization parameter for the zero boundary condition
-- `template_warp_order::Int = 5`: Polynomial order, in the lenslet position, of the shift and stretch between the template wavelengths and those of each lenslet (see [`TemplateWarp`](@ref)); 0 disables the warp
+- `template_warp_order::Int = 5`: Polynomial order, in the lenslet position, of the shifts of the blue and red band edges of the lamp between the template and each lenslet (see [`TemplateWarp`](@ref)); 0 disables them
 - `template_warp_loop::Int = 2`: Number of alternate estimations of the template warp and of the template
 
 ## Performance
@@ -162,7 +162,7 @@ Assertion checks validate parameter consistency and ranges.
     wavelength_lamp_chi2_threshold::Float64 = 15.0 # reject a lenslet whose lamp fit χ² exceeds this many times the median over the lenslets; Inf disables
     template_regul::Float64 = 0.1 # Tikhonov regularization parameter for spectral recalibration
     template_zero_boundary_regul::Float64 = 10.0 # Tikhonov regularization parameter for the zero boundary condition in spectral recalibration
-    template_warp_order::Int = 5 # polynomial order (in the lenslet position) of the shift and stretch of the template wavelengths; 0 disables
+    template_warp_order::Int = 5 # polynomial order (in the lenslet position) of the shifts of the band edges of the template; 0 disables
     @assert template_warp_order ≥ 0
     template_warp_loop::Int = 2 # number of alternate estimations of the template warp and of the template
 

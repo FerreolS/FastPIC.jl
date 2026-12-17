@@ -1,27 +1,30 @@
 """
-    TemplateWarp(order, center, shift, stretch)
+    TemplateWarp(order, blue_edge, red_edge, blue_shift, red_shift)
 
-Smooth field-dependent wavelength warp between the common lamp template and the
-lenslets. The lamp spectrum of a lenslet whose wavelengths are `λ` is the template
-seen at the wavelengths
+Smooth field-dependent shifts of the two band edges of the lamp, between the common
+lamp template and each lenslet. The lamp has no spectral feature of its own: its
+wavelength information is in the edges of the band, set by filters whose transmission
+depends on the position in the field, while the laser lines do not move.
 
-    λ + shift(x, y) + stretch(x, y) * (λ - center)
+`blue_edge` and `red_edge` are the wavelengths (in meters) of the band edges of the
+template (see [`band_edges`](@ref)); `blue_shift` and `red_shift` are the coefficients of
+polynomials of total degree `order` in the lenslet position `(x, y)` on the detector (see
+[`warp_basis`](@ref)), giving how far (in meters) each edge of the lamp seen by the lenslet
+lies from the template's. In between and beyond, the shift is linear in λ: the lenslet
+sees the template at the wavelengths
 
-where `shift` (in meters) and `stretch` (dimensionless) are polynomials of total degree
-`order` in the lenslet position `(x, y)` on the detector (see [`warp_basis`](@ref)),
-whose coefficients are the fields `shift` and `stretch`.
+    λ + δb + (δr - δb) (λ - blue_edge) / (red_edge - blue_edge)
 
-The lamp has no spectral feature of its own: its wavelength information is in the
-edges of the band, set by filters whose transmission depends on the position in the
-field, while the laser lines do not move. Without the warp, the lamp pulls the
-wavelength solutions away from the lasers by up to about 0.5 pixel in some regions.
-See [`estimate_template_warp`](@ref).
+The shifts act on the lamp model only, never on the wavelength solutions. Without them,
+the lamp pulls the solutions away from the lasers by up to about 0.5 pixel in some
+regions. See [`estimate_template_warp`](@ref).
 """
 struct TemplateWarp
     order::Int
-    center::Float64
-    shift::Vector{Float64}
-    stretch::Vector{Float64}
+    blue_edge::Float64
+    red_edge::Float64
+    blue_shift::Vector{Float64}
+    red_shift::Vector{Float64}
 end
 
 """
@@ -39,18 +42,30 @@ end
 warp_nterms(order) = (order + 1) * (order + 2) ÷ 2
 
 """
-    LensletWarp(shift, stretch, center)
+    LensletWarp(blue_edge, red_edge, blue_shift, red_shift)
 
-The [`TemplateWarp`](@ref) at one lenslet: `w(λ) = λ .+ shift .+ stretch .* (λ .- center)`
-gives the template wavelengths seen by the lenslet pixels of wavelengths `λ`.
+The [`TemplateWarp`](@ref) at one lenslet: `w(λ)` gives the template wavelengths seen by
+the lenslet pixels of wavelengths `λ`, the band edges of the template being shifted by
+`blue_shift` and `red_shift` (in meters).
 """
 struct LensletWarp
-    shift::Float64
-    stretch::Float64
-    center::Float64
+    blue_edge::Float64
+    red_edge::Float64
+    blue_shift::Float64
+    red_shift::Float64
 end
 
-(w::LensletWarp)(λ) = λ .+ w.shift .+ w.stretch .* (λ .- w.center)
+(w::LensletWarp)(λ) = λ .+ w.blue_shift .+ (w.red_shift - w.blue_shift) .* (λ .- w.blue_edge) ./ (w.red_edge - w.blue_edge)
+
+"""
+    edge_shifts(warp::TemplateWarp, position)
+
+Shifts (in meters) of the blue and red band edges of the lamp at the detector `position`.
+"""
+function edge_shifts(warp::TemplateWarp, position)
+    basis = warp_basis(position, warp.order)
+    return dot(basis, warp.blue_shift), dot(basis, warp.red_shift)
+end
 
 """
     lenslet_warp(warp, profile)
@@ -58,27 +73,39 @@ end
 The [`LensletWarp`](@ref) of `profile` (at its `position`); the identity when `warp` is
 `nothing`.
 """
-lenslet_warp(::Nothing, profile) = LensletWarp(0.0, 0.0, 0.0)
-function lenslet_warp(warp::TemplateWarp, profile)
-    basis = warp_basis(profile.position, warp.order)
-    return LensletWarp(dot(basis, warp.shift), dot(basis, warp.stretch), warp.center)
+lenslet_warp(::Nothing, profile) = LensletWarp(0.0, 1.0, 0.0, 0.0)
+lenslet_warp(warp::TemplateWarp, profile) = LensletWarp(warp.blue_edge, warp.red_edge, edge_shifts(warp, profile.position)...)
+
+"""
+    band_edges(template, template_wavelength)
+
+Wavelengths of the blue and red edges of the band of `template`: its first and last
+crossings of half its maximum (linearly interpolated).
+"""
+function band_edges(template, template_wavelength)
+    half = maximum(template) / 2
+    i = findfirst(≥(half), template)
+    j = findlast(≥(half), template)
+    crossing(a, b) = template_wavelength[a] + (half - template[a]) / (template[b] - template[a]) * (template_wavelength[b] - template_wavelength[a])
+    blue = i > firstindex(template) ? crossing(i - 1, i) : first(template_wavelength)
+    red = j < lastindex(template) ? crossing(j, j + 1) : last(template_wavelength)
+    return blue, red
 end
 
-# units of the per-lenslet fit: shift in nm, stretch in 1e-3
+# unit of the per-lenslet fit of the edge shifts: nm
 const WARP_SHIFT_UNIT = 1.0e-9
-const WARP_STRETCH_UNIT = 1.0e-3
 
 """
-    fit_lenslet_warp(spectrum, wavelength, template, template_wavelength, center)
+    fit_lenslet_warp(spectrum, wavelength, template, template_wavelength, edges)
 
-Shift (in meters) and stretch of the template wavelengths that best fit the lamp
-`spectrum` of a lenslet of wavelengths `wavelength` (see [`TemplateWarp`](@ref)).
+Shifts (in meters) of the blue and red band edges `edges` of the template that best fit
+the lamp `spectrum` of a lenslet of wavelengths `wavelength` (see [`TemplateWarp`](@ref)).
 `(NaN, NaN)` when the fit fails.
 """
-function fit_lenslet_warp(spectrum, wavelength, template, template_wavelength, center)
+function fit_lenslet_warp(spectrum, wavelength, template, template_wavelength, (blue, red))
     loss(x) = loglikelihood(
         ScaledL2Loss(), spectrum,
-        lamp_model(LensletWarp(WARP_SHIFT_UNIT * x[1], WARP_STRETCH_UNIT * x[2], center)(wavelength), template, template_wavelength)
+        lamp_model(LensletWarp(blue, red, WARP_SHIFT_UNIT * x[1], WARP_SHIFT_UNIT * x[2])(wavelength), template, template_wavelength)
     )
     x = [0.0, 0.0]
     try
@@ -87,7 +114,7 @@ function fit_lenslet_warp(spectrum, wavelength, template, template_wavelength, c
         @debug "Template warp fit failed: $e"
         return (NaN, NaN)
     end
-    return (WARP_SHIFT_UNIT * x[1], WARP_STRETCH_UNIT * x[2])
+    return (WARP_SHIFT_UNIT * x[1], WARP_SHIFT_UNIT * x[2])
 end
 
 """
@@ -117,10 +144,10 @@ Estimate the [`TemplateWarp`](@ref) of polynomial `order` from the lamp `spectra
 the wavelength solutions of `profiles`, which must be set by the laser lines alone (as
 after [`laser_calibration!`](@ref)): the lamp must not have pulled them already.
 
-The shift and stretch fitting best each lamp spectrum (see [`fit_lenslet_warp`](@ref))
-are fitted by polynomials of the lenslet position, robustly (outliers clipped at 4σ).
-Their means over the lenslets are zero: the template stays in the mean frame of the
-lasers. The order is lowered until there are at least 20 lenslets per coefficient;
+The band edges are those of `template` (see [`band_edges`](@ref)). The shifts of the two
+edges fitting best each lamp spectrum (see [`fit_lenslet_warp`](@ref)) are fitted by
+polynomials of the lenslet position, robustly (outliers clipped at 4σ). Their means over
+the lenslets are zero: the template stays in the mean frame of the lasers. The order is lowered until there are at least 20 lenslets per coefficient;
 `nothing` (no warp) when there are too few lenslets even for order 1.
 """
 function estimate_template_warp(
@@ -136,9 +163,9 @@ function estimate_template_warp(
         order -= 1
     end
     order ≥ 1 || return nothing
-    center = (first(template_wavelength) + last(template_wavelength)) / 2
+    edges = band_edges(template, template_wavelength)
     fits = tmap(lenslets; ntasks = ntasks) do i
-        fit_lenslet_warp(spectra[i], get_wavelength(profiles[i]), template, template_wavelength, center)
+        fit_lenslet_warp(spectra[i], get_wavelength(profiles[i]), template, template_wavelength, edges)
     end
     B = reduce(vcat, [warp_basis(profiles[i].position, order)' for i in lenslets])
     coefs = map((first, last)) do component
@@ -146,5 +173,5 @@ function estimate_template_warp(
         c[1] -= mean(B * c) # B[:, 1] == 1: zero mean over the lenslets
         c
     end
-    return TemplateWarp(order, center, coefs...)
+    return TemplateWarp(order, edges..., coefs...)
 end

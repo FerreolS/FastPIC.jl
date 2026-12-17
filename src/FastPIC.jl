@@ -18,7 +18,7 @@ It is a variant of the original PIC (Projection, Integration Convolution) from A
 
 ## Spectral Calibration  
 - Laser line fitting for initial wavelength solutions
-- Template-based lamp spectrum modeling, with a smooth field-dependent shift and stretch of the template wavelengths
+- Template-based lamp spectrum modeling, with smooth field-dependent shifts of the band edges of the template
 - Iterative wavelength solution refinement
 - Polynomial wavelength calibration with configurable order
 
