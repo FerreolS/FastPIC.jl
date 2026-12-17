@@ -91,7 +91,7 @@ and include sensible defaults for typical SPHERE/IFS data.
 - `laser_extract_restrict::Float64 = 0`: Minimum amplitude for laser extraction
 - `laser_line_tolerance::Float64 = 1`: Maximum distance (pixels) between a fitted laser line and its position expected from the other lines; farther lines (or lines on masked pixels, or of abnormal width) are dropped and the wavelength solution is fitted on the remaining ones, with a lower polynomial order if needed
 - `shared_curvature_neighbours::Int = 50`: Number of nearest lenslets whose laser-only wavelength solutions give each lenslet its coefficients of order ≥ 2 (median); each lenslet then fits only its offset and slope, and the solutions keep the order `spectral_initial_order` (see [`share_curvature!`](@ref)). 0 fits every coefficient per lenslet, up to `spectral_final_order`
-- `lamp_wavelength_refinement::Bool = true`: Let the lamp spectrum refine the wavelength solutions (with the laser lines). `false`: the solutions of the lenslets with all their laser lines usable come from the lines alone, and the lamp only sets the template, the warp and the lamp-fit rejection; lenslets that lost a line are still refined with the lamp
+- `lamp_wavelength_refinement::Bool = false`: `false`: the wavelength solutions of the lenslets with all their laser lines usable come from the lines alone (with the shared curvature, more precise than the lamp), and the lamp only sets the template, the warp and the lamp-fit rejection; lenslets that lost a line are still refined with the lamp. `true`: the lamp spectrum refines every solution together with the laser lines
 - `spectral_recalibration_loop::Int = 2`: Number of wavelength refinement iterations
 - `spectral_superres::Float64 = 2`: Super-resolution factor for spectral modeling
 - `spectral_refinement_rhoend::Float64 = 1e-6`: Final trust-region radius (stopping tolerance, units of 1e-8 m) of the wavelength refinement
@@ -159,7 +159,7 @@ Assertion checks validate parameter consistency and ranges.
     laser_extract_restrict::Float64 = 0.0 # minimum relative amplitude of the profile to consider when extracting the spectrum
     shared_curvature_neighbours::Int = 50 # lenslets sharing their curvature (coefficients of order ≥ 2) with each lenslet; 0: per-lenslet solutions up to spectral_final_order
     @assert shared_curvature_neighbours ≥ 0
-    lamp_wavelength_refinement::Bool = true # false: wavelength solutions from the laser lines alone when all of them are usable
+    lamp_wavelength_refinement::Bool = false # false: wavelength solutions from the laser lines alone when all of them are usable; true: refined with the lamp
     laser_line_tolerance::Float64 = 1.0 # drop a laser line farther (pixels) from its position expected from the other lines; the solution is fitted on the remaining lines
     spectral_superres::Float64 = 2 # super-resolution factor when fitting the spectral model
     spectral_refinement_rhoend::Float64 = 1.0e-6 # stopping tolerance of the wavelength refinement (units of 1e-8 m); 1e-6 moves λ by ~1e-5 nm

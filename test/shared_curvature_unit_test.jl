@@ -76,5 +76,5 @@
     end
 
     @test FastPICParams().shared_curvature_neighbours == 50
-    @test FastPICParams().lamp_wavelength_refinement
+    @test !FastPICParams().lamp_wavelength_refinement
 end
