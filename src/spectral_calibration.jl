@@ -442,14 +442,15 @@ and laser line fits.
 - `laser::WeightedArray`: Observed laser spectrum
 - `rhoend::Real = 1e-6`: Final trust-region radius of NEWUOA (stopping tolerance, units of 1e-8 m)
 - `warp::LensletWarp`: Template wavelengths seen by the lenslet (see [`lenslet_warp`](@ref))
+- `fixed`: Coefficients following `coefs` in the solution, kept fixed (see [`share_curvature!`](@ref))
 
 # Returns
-- `Vector{Float64}`: Refined wavelength calibration coefficients
+- `Vector{Float64}`: Refined wavelength calibration coefficients (followed by `fixed`)
 """
-function spectral_refinement(coefs, lamp, lamp_template, wavelength, reference_pixel, lasers_λs, fwhm_pixels, laser; rhoend = 1.0e-6, warp = LensletWarp(0.0, 1.0, 0.0, 0.0))
+function spectral_refinement(coefs, lamp, lamp_template, wavelength, reference_pixel, lasers_λs, fwhm_pixels, laser; rhoend = 1.0e-6, warp = LensletWarp(0.0, 1.0, 0.0, 0.0), fixed = Float64[])
     nlines = Val(length(lasers_λs))
     function loss(x)
-        wvlngth = get_wavelength(x, reference_pixel, axes(lamp, 1))
+        wvlngth = get_wavelength(isempty(fixed) ? x : vcat(x, fixed), reference_pixel, axes(lamp, 1))
         lamp_spectrum = lamp_model(warp(wvlngth), lamp_template, wavelength)
         return loglikelihood(ScaledL2Loss(), lamp, lamp_spectrum) + laser_loss(nlines, wvlngth, fwhm_pixels, lasers_λs, laser)
     end
@@ -457,7 +458,7 @@ function spectral_refinement(coefs, lamp, lamp_template, wavelength, reference_p
     scale = 1.0e-8 .* ones(length(coefs))
     coefs = Vector{Float64}(coefs) # Newuoa updates a DenseVector{Float64} in place; laser_calibration returns an SVector
     Newuoa.optimize!(loss, coefs, 1, rhoend; scale = scale, check = false, maxeval = 10_000, verbose = 0)
-    return coefs
+    return vcat(coefs, fixed)
 end
 
 """
@@ -552,7 +553,10 @@ Perform spectral calibration in-place, updating the profile models.
 # Side Effects
 Updates the `profiles` vector in-place, setting invalid entries to `LensletError` values.
 Only the usable laser lines of each lenslet are used (see [`usable_lines`](@ref)), and the
-polynomial order is at most their number (`min(spectral_final_order, nlines)`).
+polynomial order is at most their number (`min(spectral_final_order, nlines)`). With
+`shared_curvature_neighbours > 0`, the coefficients of order ≥ 2 shared by
+[`share_curvature!`](@ref) stay fixed and only the offset and the slope are refined: the
+solutions keep the order `spectral_initial_order`.
 Lenslets whose refined solution misses their laser lines by more than
 `wavelength_laser_threshold` pixels (see [`laser_residual`](@ref)) become
 `lenslet_laser_mismatch`; those whose lamp fit χ² exceeds `wavelength_lamp_chi2_threshold`
@@ -585,11 +589,16 @@ function spectral_calibration!(
         end
 
         keep = usable_lines(lasers_model)
-        coef = pad_coefs(profile.spectral_coefs, min(spectral_final_order, length(keep)))
+        if shared_curvature_neighbours > 0 && length(profile.spectral_coefs) > 2
+            # shared curvature (see share_curvature!): only the offset and the slope are refined
+            coef, fixed = profile.spectral_coefs[1:2], profile.spectral_coefs[3:end]
+        else
+            coef, fixed = pad_coefs(profile.spectral_coefs, min(spectral_final_order, length(keep))), Float64[]
+        end
         try
             reference_pixel = profile.ycenter - first(profile.bbox)[2]
             lw = lenslet_warp(warp, profile)
-            coef = spectral_refinement(coef, lamp_spectrum, template, lλ, reference_pixel, lasers_λs[keep], lasers_model.fwhm[keep], laser_spectrum; rhoend = spectral_refinement_rhoend, warp = lw)
+            coef = spectral_refinement(coef, lamp_spectrum, template, lλ, reference_pixel, lasers_λs[keep], lasers_model.fwhm[keep], laser_spectrum; rhoend = spectral_refinement_rhoend, warp = lw, fixed = fixed)
             if laser_residual(coef, reference_pixel, lasers_model.position[keep], lasers_λs[keep]) > wavelength_laser_threshold
                 profile = lenslet_laser_mismatch
             else
@@ -765,6 +774,45 @@ function laser_calibration!(
         end
     end
     return laser_spectra, las, λs
+end
+
+"""
+    share_curvature!(profiles, lasers_models, laser_spectra, lasers_λs, order; neighbours = 50, ntasks)
+
+Share the curvature of the laser-only wavelength solutions (from [`laser_calibration!`](@ref))
+between neighbouring lenslets: the coefficients of order 2 to `order` of each solution are
+replaced by their median over the `neighbours` lenslets nearest on the detector whose
+solution has that order (all their laser lines usable), and the offset and slope are
+refitted to the lenslet's own usable lines with those coefficients fixed.
+
+The dispersion varies smoothly across the field: the curvature fitted to the three laser
+lines of one lenslet is mostly laser noise, which the extrapolation beyond the outer lines
+amplifies. Shared, the curvature halves the lenslet-to-lenslet scatter of the extrapolated
+wavelengths. Lenslets with two usable lines also get a curvature this way. Nothing changes
+when `order < 2` or no lenslet has a solution of that order.
+"""
+function share_curvature!(profiles, lasers_models, laser_spectra, lasers_λs, order; neighbours = 50, ntasks = 4 * Threads.nthreads())
+    order ≥ 2 || return profiles
+    calibrated = findall(p -> is_profile(p) && is_calibrated(p), profiles)
+    donors = filter(i -> length(profiles[i].spectral_coefs) == order + 1, calibrated)
+    isempty(donors) && return profiles
+    tree = KDTree(reduce(hcat, [collect(profiles[i].position) for i in donors]))
+    curvatures = [profiles[i].spectral_coefs[3:end] for i in donors]
+    k = min(neighbours, length(donors))
+    tforeach(calibrated; ntasks = ntasks) do i
+        profile = profiles[i]
+        nearest, _ = knn(tree, collect(profile.position), k)
+        shared = [median(curvatures[j][n] for j in nearest) for n in 1:(order - 1)]
+        model = lasers_models[i]
+        keep = usable_lines(model)
+        W = get_laser_precision(LaserModel(model.position[keep], model.fwhm[keep]), laser_spectra[i])
+        u = (model.position[keep] .- (profile.ycenter - first(profile.bbox)[2])) ./ WAVELENGTH_PIXEL_SCALE
+        A = [ones(length(u)) u]
+        b = lasers_λs[keep] .- sum(shared[n] .* u .^ (n + 1) for n in eachindex(shared))
+        @reset profile.spectral_coefs = vcat((A' * W * A) \ (A' * W * b), shared)
+        profiles[i] = profile
+    end
+    return profiles
 end
 
 """

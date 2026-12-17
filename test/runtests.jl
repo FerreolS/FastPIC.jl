@@ -11,5 +11,6 @@ using LazyArtifacts
     include("lenslet_grid_unit_test.jl")
     include("wavelength_rejection_unit_test.jl")
     include("template_warp_unit_test.jl")
+    include("shared_curvature_unit_test.jl")
     include("integration_calibration_test.jl")
 end

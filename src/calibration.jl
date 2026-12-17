@@ -90,6 +90,7 @@ and include sensible defaults for typical SPHERE/IFS data.
 - `lasers_λs::Vector{R}`: Known laser wavelengths in meters
 - `laser_extract_restrict::Float64 = 0`: Minimum amplitude for laser extraction
 - `laser_line_tolerance::Float64 = 1`: Maximum distance (pixels) between a fitted laser line and its position expected from the other lines; farther lines (or lines on masked pixels, or of abnormal width) are dropped and the wavelength solution is fitted on the remaining ones, with a lower polynomial order if needed
+- `shared_curvature_neighbours::Int = 50`: Number of nearest lenslets whose laser-only wavelength solutions give each lenslet its coefficients of order ≥ 2 (median); each lenslet then fits only its offset and slope, and the solutions keep the order `spectral_initial_order` (see [`share_curvature!`](@ref)). 0 fits every coefficient per lenslet, up to `spectral_final_order`
 - `spectral_recalibration_loop::Int = 2`: Number of wavelength refinement iterations
 - `spectral_superres::Float64 = 2`: Super-resolution factor for spectral modeling
 - `spectral_refinement_rhoend::Float64 = 1e-6`: Final trust-region radius (stopping tolerance, units of 1e-8 m) of the wavelength refinement
@@ -155,6 +156,8 @@ Assertion checks validate parameter consistency and ranges.
     laser_line_pix::Vector{Float64} = nλ == 3 ? [8.0, 21.0, 36.0] : [5.0, 13, 22, 33] # initial guess for the laser line positions in pixels (relative to the center of the lenslet), used for fitting the laser spectra
 
     laser_extract_restrict::Float64 = 0.0 # minimum relative amplitude of the profile to consider when extracting the spectrum
+    shared_curvature_neighbours::Int = 50 # lenslets sharing their curvature (coefficients of order ≥ 2) with each lenslet; 0: per-lenslet solutions up to spectral_final_order
+    @assert shared_curvature_neighbours ≥ 0
     laser_line_tolerance::Float64 = 1.0 # drop a laser line farther (pixels) from its position expected from the other lines; the solution is fitted on the remaining lines
     spectral_superres::Float64 = 2 # super-resolution factor when fitting the spectral model
     spectral_refinement_rhoend::Float64 = 1.0e-6 # stopping tolerance of the wavelength refinement (units of 1e-8 m); 1e-6 moves λ by ~1e-5 nm
@@ -272,6 +275,9 @@ function calibrate(lamp, lasers; calib_params::FastPICParams = FastPICParams(), 
         verbose && println("  done in $t s")
 
         laser_spectra, lasers_models, λs = laser_calibration!(profiles, lasers; calib_params = calib_params)
+        if calib_params.shared_curvature_neighbours > 0
+            share_curvature!(profiles, lasers_models, laser_spectra, calib_params.lasers_λs, calib_params.spectral_initial_order; neighbours = calib_params.shared_curvature_neighbours, ntasks = calib_params.ntasks)
+        end
 
         lλ = build_λrange(λs; superres = calib_params.spectral_superres)
 
